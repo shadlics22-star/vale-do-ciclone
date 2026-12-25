@@ -1,5 +1,5 @@
-# Sistemas de combate em desenvolvimento
+# Vale do Ciclone: desenvolvimento
 
-Esta versao e parcial e nao esta publicada. Nao implementa a arvore nem todos os modificadores de PoE.
+Snapshot parcial, não publicado no jogo principal. Execute `python3 reconstruir.py` nesta pasta e depois `node --test tests/*.test.js`. O script verifica SHA-256 antes de extrair. A pasta packed contém snapshot anterior.
 
-Para reconstruir o HTML rode `python reconstruir.py` nesta pasta. Disponibilize Phaser 3.90.0 em `vendor/phaser.min.js`. Rode `node --test tests/*.test.js`. Saves v1 sao copiados antes de migrar para v2.
+Combate, invocações, auras, maldições e cargas estão integrados parcialmente. Entidades e efeitos temporários reiniciam ao recarregar. A infraestrutura de passivas está incluída, mas não integrada à árvore e não representa todas as passivas de PoE.
