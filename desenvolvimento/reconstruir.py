@@ -1,4 +1,6 @@
 from pathlib import Path
 import gzip, base64
 p = Path(__file__).parent
-(p / "index.html").write_bytes(gzip.decompress(base64.b64decode((p / "index.html.gz.b64").read_text())))
+parts = sorted((p / "packed").glob("game.*.b64"))
+if len(parts) != 4: raise SystemExit("Blocos ausentes")
+(p / "index.html").write_bytes(gzip.decompress(base64.b64decode("".join(x.read_text() for x in parts))))
