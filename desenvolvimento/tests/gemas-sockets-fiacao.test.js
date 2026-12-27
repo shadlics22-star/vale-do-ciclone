@@ -1,0 +1,145 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+const combat = require('../combat-systems.js');
+const summons = require('../summon-systems.js');
+const auras = require('../aura-systems.js');
+const passives = require('../passive-systems.js');
+const bases = require('../equipment-bases.js');
+const gemModule = require('../gem-systems.js');
+const gemItems = require('../gem-items.js');
+const socketSystems = require('../socket-systems.js');
+const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
+const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).find(s => s.includes('class ValeScene'));
+assert.ok(inline, 'game inline script exists');
+
+// Fase 6B wiring suite: gem-items.js + socket-systems.js plugged into the
+// real game. valeGemAPI now runs over the game's own state/save; the save
+// (still version 3, no bump) persists socketColors/socketGroups/
+// socketedGems per item plus the gem inventory (gemState). Legacy saves
+// without any of it load with the 6A idempotent defaults.
+function browser(seed = null, options = {}) {
+  const elements = new Map();
+  class Element {
+    constructor(sel) { this.sel=sel; this.style={}; this.dataset={}; this.attrs={}; this.listeners={}; this.textContent=''; this.children=[]; this._innerHTML=''; this.innerHTML=''; this.value=''; this.disabled=false; this.className=''; this.hidden=false; this._classes=new Set(['hidden']); }
+    get innerHTML(){return this._innerHTML} set innerHTML(value){this._innerHTML=value;if(value==='')this.children=[]}
+    get classList(){ return {add:(x)=>this._classes.add(x),remove:(x)=>this._classes.delete(x),contains:(x)=>this._classes.has(x),toggle:(x,v)=>{const on=v===undefined?!this._classes.has(x):v;on?this._classes.add(x):this._classes.delete(x);return on;}}; }
+    addEventListener(k,fn){(this.listeners[k] ||= []).push(fn)}
+    click(){if(this.onclick)this.onclick();for(const f of this.listeners.click||[])f({target:this});}
+    setAttribute(k,v){this.attrs[k]=String(v)} getAttribute(k){return this.attrs[k]??null}
+    appendChild(child){this.children.push(child)} focus(){} select(){}
+  }
+  const get = sel => { if(!elements.has(sel)) elements.set(sel,new Element(sel)); return elements.get(sel); };
+  const store = new Map(); const initial=seed instanceof Map?seed:(seed?Object.entries(seed):[]); for(const [k,v] of initial)store.set(k,v);
+  const localStorage={getItem:k=>store.has(k)?store.get(k):null,setItem:(k,v)=>{store.set(k,String(v))},removeItem:k=>store.delete(k)};
+  const gameMath=Object.create(Math); gameMath.random=options.random||(()=>.99);
+  const timers=new Map();let timerId=0;const setTimeout=(fn)=>{const id=++timerId;timers.set(id,fn);return id};const clearTimeout=id=>timers.delete(id);
+  const flushTimers=()=>{for(const [id,fn] of [...timers]){timers.delete(id);fn()}};
+  class Scene { constructor(){} }
+  const Phaser={Scene,CANVAS:'CANVAS',Scale:{NONE:'NONE'},Game:class{constructor(){}}};
+  const document={querySelector:get,querySelectorAll:()=>[],createElement:()=>new Element('created'),getElementById:get};
+  const window={ValeCombatSystems:combat,ValeSummonSystems:summons,ValeAuraSystems:auras,ValePassiveSystems:passives,ValeEquipmentBases:bases,ValeGemSystems:gemModule,addEventListener(){}};
+  if(!options.noGemItems) window.ValeGemItems=gemItems;
+  if(!options.noSockets) window.ValeSocketSystems=socketSystems;
+  const ctx={window,document,localStorage,Phaser,Math:gameMath,Map,Set,Array,Object,Number,String,JSON,Date,console,
+    setTimeout,clearTimeout,navigator:{clipboard:{writeText:async()=>{}}}};
+  vm.runInNewContext(inline,ctx,{filename:'index.html:inline'});
+  return {get,store,localStorage,flushTimers,window};
+}
+
+const exportSave = game => { game.get('#saveExport').click(); return JSON.parse(game.get('#saveJson').value); };
+const importSave = (game, save) => { game.get('#saveJson').value = JSON.stringify(save); game.get('#saveImport').click(); };
+const layoutsOf = save => Object.fromEntries(save.gear.map(g => [g.id, { c: g.socketColors, g: g.socketGroups, s: g.socketedGems }]));
+
+test('gem-items.js and socket-systems.js are loaded by the page in dependency order', () => {
+  const equip = html.indexOf('src="./equipment-bases.js"');
+  const items = html.indexOf('src="./gem-items.js"');
+  const sockets = html.indexOf('src="./socket-systems.js"');
+  assert.ok(items > equip, 'gem-items after equipment-bases');
+  assert.ok(sockets > items, 'socket-systems after gem-items (it resolves ValeGemItems at load)');
+  assert.ok(sockets < html.indexOf('class ValeScene'), 'both before the game script');
+});
+
+test('fresh boot: valeGemAPI runs over the real gear and the save persists layouts + gemState (still v3)', () => {
+  const game = browser();
+  const api = game.window.valeGemAPI;
+  assert.ok(api, 'valeGemAPI published');
+  for (const m of ['socketGem', 'unsocketGem', 'getItemSockets', 'getGemInventory', 'resolveItem', 'grantCharacterXp']) {
+    assert.equal(typeof api[m], 'function', 'contract method ' + m);
+  }
+  const sword = api.getItemSockets('base-0');
+  assert.equal(sword.socketCount, 6);
+  assert.equal(sword.sockets.length, 6);
+  for (const s of sword.sockets) {
+    assert.ok(['red', 'green', 'blue', 'white'].includes(s.color), 'socket color rolled');
+    assert.ok(Number.isInteger(s.group), 'socket has a link group');
+    assert.equal(s.gem, null);
+  }
+  assert.deepEqual(api.getGemInventory(), [], 'gem bag starts empty');
+  const save = exportSave(game);
+  assert.equal(save.version, 3, 'no save version bump');
+  assert.deepEqual(save.gemState, { gems: [], inventory: [], nextGemSeq: 1 });
+  for (const g of save.gear) {
+    assert.equal(g.socketColors.length, g.socketCount, g.id + ' colors');
+    assert.equal(g.socketedGems.length, g.socketCount, g.id + ' socketed');
+    assert.deepEqual(g.socketedGems, Array(g.socketCount).fill(null));
+    const flat = g.socketGroups.flat().slice().sort((a, b) => a - b);
+    assert.deepEqual(flat, Array.from({ length: g.socketCount }, (_, i) => i), g.id + ' groups partition the sockets');
+  }
+});
+
+test('legacy save without layouts or gemState loads, gains layouts once, and they are idempotent', () => {
+  const first = browser();
+  const withLayouts = exportSave(first);
+  const legacy = JSON.parse(JSON.stringify(withLayouts));
+  delete legacy.gemState;
+  for (const g of legacy.gear) { delete g.socketColors; delete g.socketGroups; delete g.socketedGems; }
+
+  const second = browser();
+  importSave(second, legacy);
+  assert.doesNotMatch(second.get('#saveStatus').textContent, /recusada/i, 'legacy save accepted');
+  const reloaded = exportSave(second);
+  assert.ok(reloaded.gemState, 'gemState written after legacy load');
+  for (const g of reloaded.gear) assert.ok(Array.isArray(g.socketColors), g.id + ' gained a layout');
+
+  const third = browser();
+  importSave(third, reloaded);
+  assert.deepEqual(layoutsOf(exportSave(third)), layoutsOf(reloaded), 'persisted layouts survive a reload byte-for-byte (no re-roll)');
+});
+
+test('corrupt gem wiring in a save is rejected and the current game is untouched', () => {
+  const game = browser();
+  const good = exportSave(game);
+  const sword = good.gear.find(g => g.id === 'base-0');
+  sword.socketColors = ['red', 'red', 'red', 'red', 'red', 'red'];
+  sword.socketGroups = [[0, 1, 2, 3, 4, 5]];
+  sword.socketedGems = ['gem-1', null, null, null, null, null];
+
+  const bothPlaces = JSON.parse(JSON.stringify(good));
+  bothPlaces.gemState = { gems: [{ uid: 'gem-1', defId: 'ciclone', level: 1, xp: 0, quality: 0 }], inventory: ['gem-1'], nextGemSeq: 2 };
+  importSave(game, bothPlaces);
+  assert.match(game.get('#saveStatus').textContent, /recusada/i, 'gem socketed AND in the bag is refused');
+  assert.deepEqual(exportSave(game).gemState, { gems: [], inventory: [], nextGemSeq: 1 }, 'state untouched after refusal');
+
+  const noState = JSON.parse(JSON.stringify(good));
+  delete noState.gemState;
+  importSave(game, noState);
+  assert.match(game.get('#saveStatus').textContent, /recusada/i, 'socketed gem without gemState is refused');
+
+  const badDef = JSON.parse(JSON.stringify(good));
+  badDef.gemState = { gems: [{ uid: 'gem-1', defId: 'gema-inventada', level: 1, xp: 0, quality: 0 }], inventory: [], nextGemSeq: 2 };
+  importSave(game, badDef);
+  assert.match(game.get('#saveStatus').textContent, /recusada/i, 'unknown gem def is refused');
+});
+
+test('without the new modules the game boots and saves exactly as before (fallback)', () => {
+  const game = browser(null, { noGemItems: true, noSockets: true });
+  assert.equal(game.window.valeGemAPI, null);
+  const save = exportSave(game);
+  assert.equal(save.version, 3);
+  assert.ok(!('gemState' in save), 'no gemState key without the modules');
+  assert.ok(!('socketColors' in save.gear[0]), 'no layout fields without the modules');
+});
