@@ -188,7 +188,17 @@ test('curse application, summon tick damage through world kill pipeline, and ent
 
 test('placed trap damages a live world monster, grants kill/drop and charges, then charge attack spends a charge',()=>{
   const game=browser(); game.get('#saveExport').click(); const save=JSON.parse(game.get('#saveJson').value);
-  save.world.monsters=save.world.monsters.map((m,i)=>i===0?{...m,x:165,y:112,hp:.1}:{...m,x:250,y:120,hp:1000,max:1000});
+  // Scenario determinism (assertions below are unchanged):
+  // - Monster 1 is a 1000 HP tank seeded on the player's tile, next to the trap victim. The charge
+  //   burst always picks the nearest living monster, so it now always wounds the tank and never
+  //   kills it; a burst kill would refund the spent charge via worldOnKill and randomly re-enable
+  //   the button (the old intermittent failure, ~5%: a low-HP world respawn could wander closer
+  //   than the seeded monsters and die to the burst).
+  // - One extra far-away monster keeps 5 monsters alive after the trap kill, so simulate() never
+  //   rolls its replacement spawn during the single update below; a fresh spawn (35/56 HP) would
+  //   otherwise sometimes offset the burst damage in the living-HP comparison at the end.
+  save.world.monsters=save.world.monsters.map((m,i)=>i===0?{...m,x:165,y:112,hp:.1}:i===1?{...m,x:165,y:112,hp:1000,max:1000}:{...m,x:250,y:120,hp:1000,max:1000});
+  save.world.monsters.push({...save.world.monsters[save.world.monsters.length-1]});
   game.get('#saveJson').value=JSON.stringify(save);game.get('#saveImport').click();
   const before=JSON.parse(game.get('#saveJson').value||'{}');
   game.get('#placeTrap').click(); assert.match(game.get('#manaText').textContent,/44 \/ 50/);
