@@ -98,8 +98,10 @@ test('errante anchors on the center: start-errante touches only the hub and is c
   // only on the KIND of node — the hub at 1, every start at 2, every sector
   // node at 3 — a perfectly layered, symmetric profile. Every sector start
   // breaks that symmetry (its own sector node is closer than foreign ones).
-  const sectorIds = tree.nodes.map(n => n.id)
-    .filter(id => id !== 'hub' && !id.startsWith('start-'));
+  // Etapa B grew the shared tree to PoE scale (1,200+ nodes); the sector
+  // nodes this symmetry is about are still the original five, now pinned by
+  // id instead of by exclusion (documented in the DEVLOG).
+  const sectorIds = ['vigor', 'steady-guard', 'quick-step', 'arcane-reserve', 'bonded-companions'];
   assert.equal(sectorIds.length, 5);
   for (const id of sectorIds) assert.equal(fromErrante.get(id), 3, id + ' is three steps from the center');
   for (const def of classes.listClasses()) {

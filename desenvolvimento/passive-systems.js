@@ -115,7 +115,7 @@
       if (!isRecord(source)) fail('increased modifiers must be an object');
       const target = {};
       for (const subkey of Object.keys(source)) {
-        if (!['maxLife'].includes(subkey)) fail('Unknown increased modifier: ' + subkey);
+        if (!['maxLife', 'maxMana', 'armor', 'evasion'].includes(subkey)) fail('Unknown increased modifier: ' + subkey);
         target[subkey] = finiteModifier(source[subkey], 'increased.' + subkey);
       }
       out.increased = target;
@@ -309,7 +309,7 @@
   function aggregateEffects(tree, state) {
     const { data, allocated } = assertState(tree, state);
     const sums = { maxLife: 0, maxMana: 0, armor: 0, evasion: 0, reservedLife: 0, reservedMana: 0,
-      damage: {}, damageIncreased: {}, damageMoreFactor: {}, attributes: {}, reservationEfficiency: {}, minionLimits: {}, flags: {}, increased: { maxLife: 0 } };
+      damage: {}, damageIncreased: {}, damageMoreFactor: {}, attributes: {}, reservationEfficiency: {}, minionLimits: {}, flags: {}, increased: { maxLife: 0, maxMana: 0, armor: 0, evasion: 0 } };
     for (const type of DAMAGE_TYPES) { sums.damage[type] = 0; sums.damageIncreased[type] = 0; sums.damageMoreFactor[type] = 1; }
     for (const type of ATTRIBUTE_TYPES) sums.attributes[type] = 0;
     for (const type of RESOURCES) sums.reservationEfficiency[type] = 0;
@@ -318,7 +318,7 @@
     for (const id of Array.from(allocated).sort()) {
       const mods = data.byId.get(id).modifiers;
       for (const key of ['maxLife', 'maxMana', 'armor', 'evasion', 'reservedLife', 'reservedMana']) sums[key] = boundedAdd(sums[key], mods[key] || 0);
-      sums.increased.maxLife = boundedAdd(sums.increased.maxLife, (mods.increased && mods.increased.maxLife) || 0);
+      for (const key of ['maxLife', 'maxMana', 'armor', 'evasion']) sums.increased[key] = boundedAdd(sums.increased[key], (mods.increased && mods.increased[key]) || 0);
       for (const type of DAMAGE_TYPES) {
         const damage = mods.damage || {};
         sums.damage[type] = boundedAdd(sums.damage[type], damage.flat && damage.flat[type] || 0);
@@ -346,7 +346,7 @@
       const poolSrc = record(ownValue(resourcesSrc, key));
       const pool = copyOwnData(poolSrc);
       const maxBonus = key === 'life' ? effects.maxLife : effects.maxMana;
-      const increasedFactor = key === 'life' ? Math.max(0, 1 + effects.increased.maxLife) : 1;
+      const increasedFactor = Math.max(0, 1 + (key === 'life' ? effects.increased.maxLife : effects.increased.maxMana));
       const max = Math.max(0, (safeBaseNumber(ownValue(poolSrc, 'max')) + maxBonus) * increasedFactor);
       pool.max = max;
       pool.current = clamp(safeBaseNumber(ownValue(poolSrc, 'current')), 0, max);
@@ -355,8 +355,8 @@
     next.resources = resources;
     const defenseSrc = record(ownValue(src, 'defense'));
     const defense = copyOwnData(defenseSrc);
-    defense.armor = Math.max(0, safeBaseNumber(ownValue(defenseSrc, 'armor')) + effects.armor);
-    defense.evasion = Math.max(0, safeBaseNumber(ownValue(defenseSrc, 'evasion')) + effects.evasion);
+    defense.armor = Math.max(0, (safeBaseNumber(ownValue(defenseSrc, 'armor')) + effects.armor) * Math.max(0, 1 + effects.increased.armor));
+    defense.evasion = Math.max(0, (safeBaseNumber(ownValue(defenseSrc, 'evasion')) + effects.evasion) * Math.max(0, 1 + effects.increased.evasion));
     next.defense = defense;
     const damageSrc = record(ownValue(src, 'damage'));
     const damage = copyOwnData(damageSrc);
@@ -430,32 +430,373 @@
   // start has (each of them sits closer to its own sector). No sector of
   // its own, every sector equally close.
   function createClassTree() {
-    return createTree({
-      rootId: 'hub',
-      nodes: [
-        { id: 'hub', modifiers: {} },
-        { id: 'start-barbaro', modifiers: {}, startFor: 'barbaro' },
-        { id: 'start-feiticeira', modifiers: {}, startFor: 'feiticeira' },
-        { id: 'start-paladino', modifiers: {}, startFor: 'paladino' },
-        { id: 'start-espadachim', modifiers: {}, startFor: 'espadachim' },
-        { id: 'start-andarilho', modifiers: {}, startFor: 'andarilho' },
-        { id: 'start-necromante', modifiers: {}, startFor: 'necromante' },
-        { id: 'start-errante', modifiers: {}, startFor: 'errante' },
-        { id: 'vigor', modifiers: { maxLife: 12, attributes: { strength: 2 } } },
-        { id: 'steady-guard', modifiers: { armor: 8, flags: { cannotBeStunned: true } } },
-        { id: 'quick-step', modifiers: { evasion: 10, attributes: { dexterity: 2 } } },
-        { id: 'arcane-reserve', modifiers: { maxMana: 8, reservationEfficiency: { mana: 3 } } },
-        { id: 'bonded-companions', modifiers: { minionLimits: { minions: 1 } } }
-      ],
-      connections: [
-        ['hub', 'start-barbaro'], ['hub', 'start-feiticeira'], ['hub', 'start-paladino'],
-        ['hub', 'start-espadachim'], ['hub', 'start-andarilho'], ['hub', 'start-necromante'],
-        ['hub', 'start-errante'],
-        ['start-barbaro', 'vigor'], ['vigor', 'steady-guard'], ['steady-guard', 'start-paladino'],
-        ['start-feiticeira', 'arcane-reserve'], ['arcane-reserve', 'bonded-companions'], ['bonded-companions', 'start-necromante'],
-        ['start-andarilho', 'quick-step'], ['quick-step', 'start-espadachim']
-      ]
-    });
+    // Etapa B (27/12/2026): the shared tree at PoE scale, in two layers.
+    // Layer 1 is the authored core below: the original hub, the seven class
+    // starts and the five demo sector nodes (ids and effects untouched),
+    // one hand-written cluster per class region hanging off its sector node,
+    // the Errante's hybrid ring around the hub, authored travel highways
+    // (+10 attribute) between neighbouring regions, hand-written notables
+    // and four keystones with real trade-offs. Layer 2 is a generated
+    // expansion: the GEN_THEMES parameter tables replicate each region's
+    // cluster in deterministic variants (rays of small nodes with leaf
+    // branches and generated notables) plus generated travel highways
+    // between ray ends, until the tree passes 1,200 allocatable nodes.
+    // Every node except the hub and the class starts carries a real effect
+    // from the engine's existing modifier vocabulary; ids are PT-BR
+    // kebab-case and encode the kind (viagem-* travel, marco-* keystones,
+    // *-maior-* generated notables). The classification table lives in the
+    // DEVLOG. Generation is pure index arithmetic — no randomness — so the
+    // tree is identical on every call.
+    const nodes = [
+      { id: 'hub', modifiers: {} },
+      { id: 'start-barbaro', modifiers: {}, startFor: 'barbaro' },
+      { id: 'start-feiticeira', modifiers: {}, startFor: 'feiticeira' },
+      { id: 'start-paladino', modifiers: {}, startFor: 'paladino' },
+      { id: 'start-espadachim', modifiers: {}, startFor: 'espadachim' },
+      { id: 'start-andarilho', modifiers: {}, startFor: 'andarilho' },
+      { id: 'start-necromante', modifiers: {}, startFor: 'necromante' },
+      { id: 'start-errante', modifiers: {}, startFor: 'errante' },
+      { id: 'vigor', modifiers: { maxLife: 12, attributes: { strength: 2 } } },
+      { id: 'steady-guard', modifiers: { armor: 8, flags: { cannotBeStunned: true } } },
+      { id: 'quick-step', modifiers: { evasion: 10, attributes: { dexterity: 2 } } },
+      { id: 'arcane-reserve', modifiers: { maxMana: 8, reservationEfficiency: { mana: 3 } } },
+      { id: 'bonded-companions', modifiers: { minionLimits: { minions: 1 } } }
+    ];
+    const connections = [
+      ['hub', 'start-barbaro'], ['hub', 'start-feiticeira'], ['hub', 'start-paladino'],
+      ['hub', 'start-espadachim'], ['hub', 'start-andarilho'], ['hub', 'start-necromante'],
+      ['hub', 'start-errante'],
+      ['start-barbaro', 'vigor'], ['vigor', 'steady-guard'], ['steady-guard', 'start-paladino'],
+      ['start-feiticeira', 'arcane-reserve'], ['arcane-reserve', 'bonded-companions'], ['bonded-companions', 'start-necromante'],
+      ['start-andarilho', 'quick-step'], ['quick-step', 'start-espadachim']
+    ];
+    const usedIds = new Set(nodes.map(node => node.id));
+    const seenEdges = new Set(connections.map(([a, b]) => edgeKey(a, b)));
+    function addNode(id, modifiers) {
+      if (usedIds.has(id)) fail('Duplicate class tree node id: ' + id);
+      usedIds.add(id);
+      nodes.push({ id, modifiers });
+    }
+    function addEdge(a, b) {
+      const key = edgeKey(a, b);
+      if (seenEdges.has(key)) return;
+      seenEdges.add(key);
+      connections.push([a, b]);
+    }
+    // Each entry is [id, modifiers, parentId]: the node is created and wired
+    // to its parent, so a cluster reads as the path a player walks.
+    function addChain(list) {
+      for (const [id, modifiers, parent] of list) {
+        addNode(id, modifiers);
+        if (parent) addEdge(parent, id);
+      }
+    }
+
+    // ---- Layer 1: authored clusters, one per class region ----
+
+    // Bárbaro (anchor: vigor) — Força, vida, armadura, fogo.
+    addChain([
+      ['sangue-da-serra', { maxLife: 10, attributes: { strength: 4 } }, 'vigor'],
+      ['pulso-de-pedra', { maxLife: 12 }, 'sangue-da-serra'],
+      ['folego-da-montanha', { increased: { maxLife: 0.06 }, attributes: { strength: 4 } }, 'pulso-de-pedra'],
+      ['pulso-da-montanha', { maxLife: 22, increased: { maxLife: 0.08 }, attributes: { strength: 6 } }, 'folego-da-montanha'],
+      ['passo-pesado', { attributes: { strength: 6 }, armor: 4 }, 'pulso-de-pedra'],
+      ['pele-de-ferro', { armor: 8 }, 'sangue-da-serra'],
+      ['couraca-da-serra', { armor: 5, increased: { armor: 0.07 } }, 'pele-de-ferro'],
+      ['muralha-viva', { armor: 16, increased: { armor: 0.10 }, maxLife: 12 }, 'couraca-da-serra'],
+      ['rocha-quente', { armor: 6, maxLife: 7 }, 'pele-de-ferro'],
+      ['brasa-viva', { damage: { flat: { fire: 3 } } }, 'vigor'],
+      ['carvao-ardente', { damage: { increased: { fire: 0.10 } } }, 'brasa-viva'],
+      ['forja-rubra', { damage: { flat: { fire: 4 }, increased: { fire: 0.08 } } }, 'carvao-ardente'],
+      ['coracao-da-forja', { damage: { flat: { fire: 4 }, increased: { fire: 0.18 } }, attributes: { strength: 5 } }, 'forja-rubra'],
+      ['marco-coracao-da-cratera', { damage: { more: { fire: 0.35 } }, maxLife: -30 }, 'coracao-da-forja'],
+      ['chama-curta', { damage: { flat: { fire: 2 }, increased: { fire: 0.05 } } }, 'brasa-viva'],
+      ['fagulha', { damage: { increased: { fire: 0.06 } } }, 'chama-curta'],
+      ['cinza-quente', { maxLife: 8, damage: { flat: { fire: 2 } } }, 'pele-de-ferro']
+    ]);
+
+    // Feiticeira (anchor: arcane-reserve) — Inteligência, mana, raio, frio.
+    addChain([
+      ['mente-clara', { maxMana: 8, attributes: { intelligence: 4 } }, 'arcane-reserve'],
+      ['fonte-serena', { maxMana: 10 }, 'mente-clara'],
+      ['reserva-profunda', { increased: { maxMana: 0.07 } }, 'fonte-serena'],
+      ['fonte-arcana', { maxMana: 18, increased: { maxMana: 0.10 }, reservationEfficiency: { mana: 4 } }, 'reserva-profunda'],
+      ['prisma-menor', { damage: { increased: { lightning: 0.07, cold: 0.07 } } }, 'reserva-profunda'],
+      ['raio-sereno', { damage: { flat: { lightning: 3 } } }, 'arcane-reserve'],
+      ['eco-da-tempestade', { damage: { increased: { lightning: 0.11 } } }, 'raio-sereno'],
+      ['mente-tempestuosa', { damage: { flat: { lightning: 4 }, increased: { lightning: 0.16 } }, attributes: { intelligence: 5 } }, 'eco-da-tempestade'],
+      ['runa-menor', { attributes: { intelligence: 6 }, maxMana: 5 }, 'raio-sereno'],
+      ['centelha', { damage: { flat: { lightning: 2 }, increased: { lightning: 0.05 } } }, 'runa-menor'],
+      ['sopro-gelido', { damage: { flat: { cold: 3 } } }, 'mente-clara'],
+      ['veu-de-geada', { damage: { increased: { cold: 0.10 } }, evasion: 5 }, 'sopro-gelido'],
+      ['geada-profunda', { damage: { flat: { cold: 3 }, increased: { cold: 0.17 } }, flags: { cannotBeFrozen: true } }, 'veu-de-geada'],
+      ['passo-de-nevoa', { evasion: 9, attributes: { intelligence: 3 } }, 'sopro-gelido'],
+      ['orbe-menor', { maxMana: 7, damage: { flat: { cold: 2 } } }, 'passo-de-nevoa']
+    ]);
+
+    // Paladino (anchor: steady-guard) — Força/Inteligência, vida, armadura.
+    addChain([
+      ['juramento-firme', { maxLife: 9, attributes: { strength: 3, intelligence: 3 } }, 'steady-guard'],
+      ['vigia-do-vale', { armor: 7, maxLife: 6 }, 'juramento-firme'],
+      ['sentinela-da-alvorada', { armor: 14, maxLife: 14, attributes: { strength: 4, intelligence: 4 } }, 'vigia-do-vale'],
+      ['escudo-sereno', { increased: { armor: 0.08 } }, 'vigia-do-vale'],
+      ['marco-pele-de-pedra', { increased: { armor: 0.40, evasion: -0.40 } }, 'escudo-sereno'],
+      ['estandarte', { armor: 6, maxMana: 5 }, 'escudo-sereno'],
+      ['chama-justa', { damage: { flat: { fire: 3 }, increased: { fire: 0.06 } } }, 'juramento-firme'],
+      ['veredito', { damage: { flat: { physical: 2 }, increased: { physical: 0.10 } } }, 'chama-justa'],
+      ['mao-da-justica', { damage: { increased: { fire: 0.12, physical: 0.10 } }, attributes: { strength: 5 } }, 'veredito'],
+      ['passo-leal', { attributes: { strength: 5 }, maxLife: 7 }, 'chama-justa'],
+      ['oracao-curta', { maxMana: 7, reservationEfficiency: { life: 3 } }, 'juramento-firme'],
+      ['palavra-firme', { attributes: { intelligence: 5 }, maxMana: 5 }, 'oracao-curta'],
+      ['sino-da-capela', { maxLife: 10, maxMana: 6 }, 'oracao-curta'],
+      ['vigilia', { maxLife: 8, armor: 5 }, 'sino-da-capela'],
+      ['coracao-leal', { maxLife: 20, increased: { maxLife: 0.06 }, reservationEfficiency: { mana: 3 } }, 'sino-da-capela']
+    ]);
+
+    // Espadachim (anchor: quick-step, first branch) — Destreza/Força, físico, evasão.
+    addChain([
+      ['fio-da-lamina', { damage: { flat: { physical: 3 } } }, 'quick-step'],
+      ['passo-de-duelo', { evasion: 9, attributes: { dexterity: 4 } }, 'fio-da-lamina'],
+      ['corte-preciso', { damage: { increased: { physical: 0.11 } } }, 'fio-da-lamina'],
+      ['mestre-do-duelo', { damage: { flat: { physical: 4 }, increased: { physical: 0.17 } }, attributes: { dexterity: 5 } }, 'corte-preciso'],
+      ['olho-do-duelo', { damage: { increased: { physical: 0.08 }, more: { physical: 0.08 } }, attributes: { dexterity: 4 } }, 'corte-preciso'],
+      ['guarda-baixa', { evasion: 11 }, 'passo-de-duelo'],
+      ['resposta-cortante', { damage: { flat: { physical: 3 } }, evasion: 6 }, 'guarda-baixa'],
+      ['danca-das-laminas', { increased: { evasion: 0.10 }, damage: { increased: { physical: 0.12 } } }, 'resposta-cortante'],
+      ['marco-danca-da-lamina', { damage: { more: { physical: 0.25 } }, increased: { maxLife: -0.15 } }, 'danca-das-laminas'],
+      ['finta', { evasion: 8, attributes: { dexterity: 5 } }, 'guarda-baixa'],
+      ['corte-baixo', { damage: { flat: { physical: 2 } }, evasion: 5 }, 'finta'],
+      ['punho-firme', { attributes: { strength: 5 }, damage: { flat: { physical: 2 } } }, 'passo-de-duelo'],
+      ['passo-falso', { evasion: 8, attributes: { strength: 3 } }, 'punho-firme'],
+      ['corte-duplo', { damage: { flat: { physical: 2 }, increased: { physical: 0.06 } } }, 'punho-firme']
+    ]);
+
+    // Andarilho (anchor: quick-step, second branch) — Destreza, evasão, frio/físico.
+    addChain([
+      ['trilha-aberta', { evasion: 10, attributes: { dexterity: 4 } }, 'quick-step'],
+      ['passo-do-vento', { increased: { evasion: 0.07 } }, 'trilha-aberta'],
+      ['filho-do-vento', { evasion: 18, increased: { evasion: 0.10 }, attributes: { dexterity: 6 } }, 'passo-do-vento'],
+      ['pedra-do-rio', { maxLife: 9, evasion: 6 }, 'passo-do-vento'],
+      ['galho-seco', { damage: { flat: { physical: 3 } } }, 'pedra-do-rio'],
+      ['sombra-rapida', { evasion: 12 }, 'pedra-do-rio'],
+      ['folego-livre', { maxMana: 7, evasion: 6 }, 'sombra-rapida'],
+      ['neblina', { evasion: 7, maxMana: 5 }, 'folego-livre'],
+      ['senhor-das-trilhas', { attributes: { dexterity: 8 }, increased: { evasion: 0.08 }, damage: { increased: { physical: 0.10 } } }, 'folego-livre'],
+      ['flecha-de-geada', { damage: { flat: { cold: 3 } } }, 'trilha-aberta'],
+      ['orvalho-frio', { damage: { flat: { cold: 2 }, increased: { cold: 0.10 } } }, 'flecha-de-geada'],
+      ['coracao-da-mata', { damage: { increased: { cold: 0.15 } }, maxLife: 14, evasion: 8 }, 'orvalho-frio'],
+      ['mao-leve', { attributes: { dexterity: 6 }, damage: { flat: { physical: 2 } } }, 'flecha-de-geada'],
+      ['olho-de-falcao', { attributes: { dexterity: 4 }, evasion: 6 }, 'mao-leve']
+    ]);
+
+    // Necromante (anchor: bonded-companions) — Inteligência, lacaios, caos, mana.
+    addChain([
+      ['sussurro-osseo', { attributes: { intelligence: 4 }, maxMana: 6 }, 'bonded-companions'],
+      ['servo-menor', { reservationEfficiency: { mana: 4 }, maxMana: 6 }, 'sussurro-osseo'],
+      ['senhor-do-sepulcro', { minionLimits: { minions: 1 }, damage: { increased: { chaos: 0.10 } }, attributes: { intelligence: 5 } }, 'servo-menor'],
+      ['marco-pacto-dos-muitos', { minionLimits: { minions: 1 }, reservedMana: 20 }, 'senhor-do-sepulcro'],
+      ['cripta-serena', { maxMana: 10, increased: { maxMana: 0.06 } }, 'sussurro-osseo'],
+      ['dedo-de-osso', { damage: { flat: { chaos: 2 } }, maxMana: 5 }, 'cripta-serena'],
+      ['junta-ossea', { armor: 7, maxMana: 5 }, 'dedo-de-osso'],
+      ['guardia-de-ossos', { minionLimits: { totems: 1 }, armor: 10, maxLife: 10 }, 'cripta-serena'],
+      ['tumulo-aberto', { damage: { flat: { chaos: 3 } } }, 'bonded-companions'],
+      ['veu-do-caos', { damage: { increased: { chaos: 0.11 } } }, 'tumulo-aberto'],
+      ['boca-do-caos', { damage: { flat: { chaos: 4 }, increased: { chaos: 0.18 } }, maxMana: 8 }, 'veu-do-caos'],
+      ['corvo-mensageiro', { attributes: { intelligence: 5 }, damage: { flat: { chaos: 2 } } }, 'tumulo-aberto'],
+      ['passo-silencioso', { evasion: 8, maxMana: 5 }, 'corvo-mensageiro'],
+      ['eco-frio', { damage: { increased: { chaos: 0.07 } } }, 'passo-silencioso']
+    ]);
+
+    // Anel do Errante: a hybrid ring around the hub (the center start itself
+    // keeps the hub as its only neighbour — the ring hangs off the hub).
+    addChain([
+      ['passo-do-errante', { attributes: { strength: 3, dexterity: 3, intelligence: 3 } }, 'hub'],
+      ['olhar-distante', { maxLife: 7, maxMana: 7 }, 'passo-do-errante'],
+      ['mao-aberta', { attributes: { strength: 4, dexterity: 4 } }, 'olhar-distante'],
+      ['pe-descalco', { evasion: 7, attributes: { dexterity: 3 } }, 'mao-aberta'],
+      ['mente-vaga', { maxMana: 8, attributes: { intelligence: 3 } }, 'pe-descalco'],
+      ['ombro-firme', { armor: 6, attributes: { strength: 3 } }, 'mente-vaga'],
+      ['coracao-medio', { increased: { maxLife: 0.04, maxMana: 0.04 } }, 'ombro-firme'],
+      ['fome-de-mundo', { damage: { increased: { physical: 0.06, fire: 0.06, cold: 0.06, lightning: 0.06, chaos: 0.06 } } }, 'coracao-medio'],
+      ['bolsa-de-viagem', { reservationEfficiency: { mana: 3, life: 3 } }, 'fome-de-mundo'],
+      ['passo-duplo', { attributes: { dexterity: 4, intelligence: 4 } }, 'bolsa-de-viagem'],
+      ['sangue-calmo', { maxLife: 9 }, 'passo-duplo'],
+      ['centro-do-mundo', { attributes: { strength: 5, dexterity: 5, intelligence: 5 }, maxLife: 8, maxMana: 8 }, 'sangue-calmo']
+    ]);
+    addEdge('centro-do-mundo', 'hub');
+
+    // Authored travel highways (+10 attribute) between neighbouring regions.
+    addChain([
+      ['viagem-passo-da-vigia', { attributes: { strength: 10 } }, 'sentinela-da-alvorada'],
+      ['viagem-trilha-do-sino', { attributes: { intelligence: 10 } }, 'viagem-passo-da-vigia'],
+      ['viagem-caminho-da-lanterna', { attributes: { strength: 10 } }, 'viagem-trilha-do-sino'],
+      ['viagem-estrada-serena', { attributes: { intelligence: 10 } }, 'viagem-caminho-da-lanterna']
+    ]);
+    addEdge('viagem-estrada-serena', 'mente-tempestuosa');
+    addChain([
+      ['viagem-veu-claro', { attributes: { intelligence: 10 } }, 'geada-profunda'],
+      ['viagem-passo-de-cristal', { attributes: { intelligence: 10 } }, 'viagem-veu-claro'],
+      ['viagem-trilha-palida', { attributes: { intelligence: 10 } }, 'viagem-passo-de-cristal'],
+      ['viagem-caminho-do-eco', { attributes: { intelligence: 10 } }, 'viagem-trilha-palida']
+    ]);
+    addEdge('viagem-caminho-do-eco', 'boca-do-caos');
+    addChain([
+      ['viagem-sombra-longa', { attributes: { intelligence: 10 } }, 'guardia-de-ossos'],
+      ['viagem-passo-mudo', { attributes: { dexterity: 10 } }, 'viagem-sombra-longa'],
+      ['viagem-trilha-estreita', { attributes: { dexterity: 10 } }, 'viagem-passo-mudo'],
+      ['viagem-caminho-seco', { attributes: { intelligence: 10 } }, 'viagem-trilha-estreita']
+    ]);
+    addEdge('viagem-caminho-seco', 'olho-do-duelo');
+    addChain([
+      ['viagem-atalho-do-rio', { attributes: { dexterity: 10 } }, 'danca-das-laminas'],
+      ['viagem-passo-de-areia', { attributes: { dexterity: 10 } }, 'viagem-atalho-do-rio'],
+      ['viagem-trilha-do-vento', { attributes: { dexterity: 10 } }, 'viagem-passo-de-areia'],
+      ['viagem-caminho-de-pedras', { attributes: { dexterity: 10 } }, 'viagem-trilha-do-vento']
+    ]);
+    addEdge('viagem-caminho-de-pedras', 'senhor-das-trilhas');
+    addChain([
+      ['viagem-descida-longa', { attributes: { dexterity: 10 } }, 'filho-do-vento'],
+      ['viagem-passo-de-casca', { attributes: { dexterity: 10 } }, 'viagem-descida-longa'],
+      ['viagem-trilha-de-cinza', { attributes: { strength: 10 } }, 'viagem-passo-de-casca'],
+      ['viagem-caminho-da-serra', { attributes: { strength: 10 } }, 'viagem-trilha-de-cinza']
+    ]);
+    addEdge('viagem-caminho-da-serra', 'muralha-viva');
+    addChain([
+      ['viagem-subida-dura', { attributes: { strength: 10 } }, 'pulso-da-montanha'],
+      ['viagem-passo-de-ferro', { attributes: { strength: 10 } }, 'viagem-subida-dura'],
+      ['viagem-trilha-alta', { attributes: { strength: 10 } }, 'viagem-passo-de-ferro'],
+      ['viagem-caminho-do-martelo', { attributes: { strength: 10 } }, 'viagem-trilha-alta']
+    ]);
+    addEdge('viagem-caminho-do-martelo', 'coracao-leal');
+
+    // ---- Layer 2: generated expansion from per-region parameter tables ----
+    // Each theme fixes the region's dominant attribute(s), damage type(s),
+    // defense and resource pool, plus the name fragments ids are composed
+    // from. Small-node values cycle through eight fixed shapes whose ranges
+    // match the authored core (pool flat 8-12, attribute +4/+5, damage flat
+    // 2-5, damage increased 5-10%, defense flat 7-11, pool increased 5-7%);
+    // generated notables combine the theme's four stats at notable scale.
+    const GEN_THEMES = {
+      barbaro: { sector: 'vigor', outers: ['pulso-da-montanha', 'coracao-da-forja', 'muralha-viva', 'marco-coracao-da-cratera'],
+        attr: ['strength'], dmg: ['fire'], def: 'armor', pool: 'maxLife',
+        fragA: ['brasa', 'forja', 'magma', 'carvao', 'ferro', 'rocha', 'lava', 'cinza', 'fuligem', 'pedra'],
+        fragB: ['ardente', 'rubra', 'feroz', 'do-vale', 'eterna', 'profunda', 'antiga', 'viva', 'quieta', 'alta'] },
+      feiticeira: { sector: 'arcane-reserve', outers: ['fonte-arcana', 'mente-tempestuosa', 'geada-profunda'],
+        attr: ['intelligence'], dmg: ['lightning', 'cold'], def: 'evasion', pool: 'maxMana',
+        fragA: ['raio', 'geada', 'runa', 'cristal', 'eco', 'orbe', 'nevoa', 'prisma', 'sopro', 'astro'],
+        fragB: ['arcano', 'gelido', 'vivo', 'do-ceu', 'eterno', 'palido', 'agudo', 'sereno', 'distante', 'claro'] },
+      paladino: { sector: 'steady-guard', outers: ['sentinela-da-alvorada', 'mao-da-justica', 'coracao-leal', 'marco-pele-de-pedra'],
+        attr: ['strength', 'intelligence'], dmg: ['fire', 'physical'], def: 'armor', pool: 'maxLife',
+        fragA: ['alvorada', 'sentinela', 'juramento', 'escudo', 'lanterna', 'sino', 'capela', 'vigia', 'muralha', 'estandarte'],
+        fragB: ['firme', 'sereno', 'do-vale', 'antigo', 'claro', 'justo', 'eterno', 'alto', 'puro', 'leal'] },
+      espadachim: { sector: 'quick-step', outers: ['mestre-do-duelo', 'danca-das-laminas', 'olho-do-duelo', 'marco-danca-da-lamina'],
+        attr: ['dexterity', 'strength'], dmg: ['physical'], def: 'evasion', pool: 'maxLife',
+        fragA: ['fio', 'lamina', 'corte', 'duelo', 'guarda', 'esgrima', 'punhal', 'gume', 'talho', 'riposta'],
+        fragB: ['preciso', 'rapido', 'do-vale', 'antigo', 'firme', 'agudo', 'sereno', 'feroz', 'claro', 'baixo'] },
+      andarilho: { sector: 'quick-step', outers: ['filho-do-vento', 'coracao-da-mata', 'senhor-das-trilhas'],
+        attr: ['dexterity'], dmg: ['cold', 'physical'], def: 'evasion', pool: 'maxLife',
+        fragA: ['vento', 'trilha', 'penumbra', 'orvalho', 'mata', 'rio', 'falcao', 'sombra', 'folha', 'chuva'],
+        fragB: ['livre', 'rapido', 'do-vale', 'antigo', 'sereno', 'gelido', 'quieto', 'alto', 'verde', 'distante'] },
+      necromante: { sector: 'bonded-companions', outers: ['senhor-do-sepulcro', 'boca-do-caos', 'guardia-de-ossos', 'marco-pacto-dos-muitos'],
+        attr: ['intelligence'], dmg: ['chaos'], def: 'armor', pool: 'maxMana',
+        fragA: ['osseo', 'sepulcro', 'sussurro', 'tumulo', 'veu', 'corvo', 'sombra', 'pacto', 'cripta', 'cinza'],
+        fragB: ['eterno', 'palido', 'do-vale', 'antigo', 'sereno', 'frio', 'quieto', 'profundo', 'mudo', 'final'] }
+    };
+    const GEN_RAYS = 11;        // variant rays per region
+    const GEN_SPINE = 13;       // small nodes per ray spine (last is a notable on even rays)
+    const GEN_HIGHWAY = 14;     // travel nodes per generated inter-region highway
+    const GEN_TRAVEL_WORDS = ['passo', 'trilha', 'caminho', 'estrada', 'atalho', 'descida', 'subida', 'volta', 'rumo', 'senda'];
+    const genCounters = { small: 0, notable: 0, travel: 0 };
+    function genSmallId(theme) {
+      let n = genCounters.small;
+      let id = theme.fragA[n % theme.fragA.length] + '-' + theme.fragB[Math.floor(n / theme.fragA.length) % theme.fragB.length] + '-' + n;
+      while (usedIds.has(id)) { n += 1; id = theme.fragA[n % theme.fragA.length] + '-' + theme.fragB[Math.floor(n / theme.fragA.length) % theme.fragB.length] + '-' + n; }
+      genCounters.small = n + 1;
+      return id;
+    }
+    function genNotableId(theme) {
+      let n = genCounters.notable;
+      let id = theme.fragA[n % theme.fragA.length] + '-maior-' + n;
+      while (usedIds.has(id)) { n += 1; id = theme.fragA[n % theme.fragA.length] + '-maior-' + n; }
+      genCounters.notable = n + 1;
+      return id;
+    }
+    function genTravelId() {
+      let n = genCounters.travel;
+      let id = 'viagem-' + GEN_TRAVEL_WORDS[n % GEN_TRAVEL_WORDS.length] + '-' + n;
+      while (usedIds.has(id)) { n += 1; id = 'viagem-' + GEN_TRAVEL_WORDS[n % GEN_TRAVEL_WORDS.length] + '-' + n; }
+      genCounters.travel = n + 1;
+      return id;
+    }
+    function genSmallMods(theme, k) {
+      const attr = theme.attr[k % theme.attr.length];
+      const dmg = theme.dmg[k % theme.dmg.length];
+      const vary = k % 3;
+      switch (k % 8) {
+        case 0: return { [theme.pool]: 8 + vary * 2 };
+        case 1: return { attributes: { [attr]: 5 } };
+        case 2: return { damage: { flat: { [dmg]: 3 + vary } } };
+        case 3: return { damage: { increased: { [dmg]: 0.08 + vary * 0.01 } } };
+        case 4: return { [theme.def]: 7 + vary * 2 };
+        case 5: return { increased: { [theme.pool]: 0.05 + vary * 0.01 } };
+        case 6: return { attributes: { [attr]: 4 }, [theme.pool]: 6 + vary };
+        default: return { damage: { flat: { [dmg]: 2 + vary }, increased: { [dmg]: 0.05 } } };
+      }
+    }
+    function genNotableMods(theme, k) {
+      const attr = theme.attr[k % theme.attr.length];
+      const dmg = theme.dmg[k % theme.dmg.length];
+      return {
+        [theme.pool]: 16 + (k % 3) * 2,
+        increased: { [theme.pool]: 0.08 },
+        damage: { increased: { [dmg]: 0.14 } },
+        attributes: { [attr]: 5 }
+      };
+    }
+    const outerEnds = {};
+    let genK = 0;
+    for (const [region, theme] of Object.entries(GEN_THEMES)) {
+      const anchors = [theme.sector, ...theme.outers];
+      const ends = [];
+      for (let r = 0; r < GEN_RAYS; r++) {
+        let prev = anchors[r % anchors.length];
+        for (let s = 0; s < GEN_SPINE; s++) {
+          const isEnd = s === GEN_SPINE - 1;
+          const notable = isEnd && r % 2 === 0;
+          const id = notable ? genNotableId(theme) : genSmallId(theme);
+          addNode(id, notable ? genNotableMods(theme, genK) : genSmallMods(theme, genK));
+          genK += 1;
+          addEdge(prev, id);
+          prev = id;
+          if (!isEnd && s % 4 === 3) {
+            const leafId = genSmallId(theme);
+            addNode(leafId, genSmallMods(theme, genK));
+            genK += 1;
+            addEdge(id, leafId);
+          }
+        }
+        ends.push(prev);
+      }
+      outerEnds[region] = ends;
+    }
+    // Generated travel highways: ray end of each region to a ray end of the
+    // next region (cyclic order), alternating the two regions' attributes.
+    const GEN_REGION_ORDER = ['barbaro', 'paladino', 'feiticeira', 'necromante', 'espadachim', 'andarilho'];
+    for (let sgm = 0; sgm < GEN_REGION_ORDER.length; sgm++) {
+      const themeA = GEN_THEMES[GEN_REGION_ORDER[sgm]];
+      const themeB = GEN_THEMES[GEN_REGION_ORDER[(sgm + 1) % GEN_REGION_ORDER.length]];
+      let prev = outerEnds[GEN_REGION_ORDER[sgm]][sgm % GEN_RAYS];
+      const target = outerEnds[GEN_REGION_ORDER[(sgm + 1) % GEN_REGION_ORDER.length]][(sgm + 5) % GEN_RAYS];
+      for (let t = 0; t < GEN_HIGHWAY; t++) {
+        const id = genTravelId();
+        addNode(id, { attributes: { [(t % 2 === 0 ? themeA : themeB).attr[0]]: 10 } });
+        addEdge(prev, id);
+        prev = id;
+      }
+      addEdge(prev, target);
+    }
+
+    return createTree({ rootId: 'hub', nodes, connections });
   }
 
   return Object.freeze({

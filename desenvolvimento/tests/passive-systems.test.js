@@ -372,7 +372,7 @@ test('increased maxLife: nodes without increased behave exactly as before', () =
 });
 
 test('increased maxLife: unknown increased stats and malformed values fail closed', () => {
-  assert.throws(() => graph([{ id: 'root', modifiers: { increased: { armor: 0.2 } } }], []), /Unknown increased modifier/);
+  assert.throws(() => graph([{ id: 'root', modifiers: { increased: { strength: 0.2 } } }], []), /Unknown increased modifier/);
   assert.throws(() => graph([{ id: 'root', modifiers: { increased: { maxLife: 'fast' } } }], []), /Invalid numeric modifier/);
   assert.throws(() => graph([{ id: 'root', modifiers: { increased: 7 } }], []), /increased modifiers must be an object/);
 });
