@@ -6,7 +6,8 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  // Isolated passive-tree infrastructure. It intentionally ships no authored game tree.
+  // Isolated passive-tree infrastructure, plus the authored shared class tree
+  // (createClassTree): a neutral hub and one start node per Vale class.
   const MAX_NODES = 5000;
   const MAX_CONNECTIONS = 20000;
   const MAX_POINTS = 1000000;
@@ -129,13 +130,21 @@
     const rawNodes = ownValue(config, 'nodes'), rootId = ownValue(config, 'rootId');
     if (!Array.isArray(rawNodes) || rawNodes.length < 1 || rawNodes.length > MAX_NODES) fail('Tree nodes must be a non-empty bounded array');
     if (!validId(rootId)) fail('Invalid rootId');
-    const nodes = [], byId = new Map();
+    const nodes = [], byId = new Map(), classStarts = new Map();
     for (const raw of rawNodes) {
       if (!isRecord(raw) || !validId(ownValue(raw, 'id'))) fail('Invalid node or node id');
-      for (const key of Object.keys(raw)) if (!['id', 'modifiers'].includes(key)) fail('Unknown node field: ' + key);
+      for (const key of Object.keys(raw)) if (!['id', 'modifiers', 'startFor'].includes(key)) fail('Unknown node field: ' + key);
       const nodeId = ownValue(raw, 'id');
       if (byId.has(nodeId)) fail('Duplicate node id: ' + nodeId);
       const node = { id: nodeId, modifiers: normalizeModifiers(own(raw, 'modifiers') ? ownValue(raw, 'modifiers') : {}, nodeId) };
+      if (own(raw, 'startFor')) {
+        const startFor = ownValue(raw, 'startFor');
+        if (!validId(startFor)) fail('Invalid class start id for node: ' + nodeId);
+        if (nodeId === rootId) fail('The root node cannot be a class start node');
+        if (classStarts.has(startFor)) fail('Duplicate class start for class: ' + startFor);
+        classStarts.set(startFor, nodeId);
+        node.startFor = startFor;
+      }
       byId.set(node.id, node);
       nodes.push(node);
     }
@@ -156,7 +165,7 @@
       connections.push([a, b]);
     }
     const tree = deepFreeze({ rootId, nodes, connections });
-    TREE_DATA.set(tree, { byId, neighbors });
+    TREE_DATA.set(tree, { byId, neighbors, classStarts });
     return tree;
   }
 
@@ -185,39 +194,61 @@
     }
     return visited.size === chosen.size;
   }
-  function makeState(allocated, unspentPoints, totalPoints) {
-    return deepFreeze({ allocatedIds: Array.from(allocated).sort(), unspentPoints, totalPoints });
+  function makeState(allocated, unspentPoints, totalPoints, classId) {
+    const state = { allocatedIds: Array.from(allocated).sort(), unspentPoints, totalPoints };
+    if (classId !== undefined) state.classId = classId;
+    return deepFreeze(state);
+  }
+  function evolveState(state, allocated, unspentPoints, totalPoints) {
+    return makeState(allocated, unspentPoints, totalPoints, own(state, 'classId') ? ownValue(state, 'classId') : undefined);
   }
   function validPointCount(n) { return Number.isSafeInteger(n) && n >= 0 && n <= MAX_POINTS; }
+  // The anchor is the free node every allocated network must hang from: the
+  // tree root for legacy states, or the class start node for class states.
+  // Point accounting is identical in both cases (exactly one free node).
+  function anchorFor(tree, data, state) {
+    if (!own(state, 'classId')) return tree.rootId;
+    const classId = ownValue(state, 'classId');
+    if (!validId(classId)) fail('Invalid class id in state');
+    const start = data.classStarts.get(classId);
+    if (!start) fail('Tree has no start node for class: ' + classId);
+    return start;
+  }
   function assertState(tree, state) {
     const data = treeData(tree);
     if (!isRecord(state)) fail('State must be an object');
-    for (const key of Object.keys(state)) if (!['allocatedIds', 'unspentPoints', 'totalPoints'].includes(key)) fail('Unknown state field: ' + key);
+    for (const key of Object.keys(state)) if (!['allocatedIds', 'unspentPoints', 'totalPoints', 'classId'].includes(key)) fail('Unknown state field: ' + key);
     for (const key of ['allocatedIds', 'unspentPoints', 'totalPoints']) if (!own(state, key)) fail('Missing state field: ' + key);
     const allocatedIds = ownValue(state, 'allocatedIds');
     const unspentPoints = ownValue(state, 'unspentPoints');
     const totalPoints = ownValue(state, 'totalPoints');
     const allocated = normalizeIdList(allocatedIds, data, 'allocatedIds');
-    if (!allocated.has(tree.rootId)) fail('The root node must always be allocated');
-    if (!connectedSet(tree.rootId, allocated, data.neighbors)) fail('Allocated nodes must remain connected to the root');
+    const anchor = anchorFor(tree, data, state);
+    if (!allocated.has(anchor)) fail(own(state, 'classId') ? 'The class start node must always be allocated' : 'The root node must always be allocated');
+    if (!connectedSet(anchor, allocated, data.neighbors)) fail(own(state, 'classId') ? 'Allocated nodes must remain connected to the class start' : 'Allocated nodes must remain connected to the root');
     if (!validPointCount(unspentPoints) || !validPointCount(totalPoints)) fail('Point counts must be bounded non-negative integers');
     if (totalPoints !== unspentPoints + allocated.size - 1) fail('Point accounting does not match allocated nodes');
-    return { data, allocated };
+    return { data, allocated, anchor };
   }
 
   function createState(tree, options) {
-    treeData(tree);
+    const data = treeData(tree);
     const opts = options === undefined ? {} : options;
     if (!isRecord(opts)) fail('State options must be an object');
-    for (const key of Object.keys(opts)) if (key !== 'startingPoints') fail('Unknown state option: ' + key);
+    for (const key of Object.keys(opts)) if (!['startingPoints', 'classId'].includes(key)) fail('Unknown state option: ' + key);
     const points = own(opts, 'startingPoints') ? ownValue(opts, 'startingPoints') : 0;
     if (!validPointCount(points)) fail('startingPoints must be a bounded non-negative integer');
+    if (own(opts, 'classId')) {
+      const classId = ownValue(opts, 'classId');
+      if (!validId(classId) || !data.classStarts.has(classId)) fail('Unknown class id: ' + String(classId));
+      return makeState([data.classStarts.get(classId)], points, points, classId);
+    }
     return makeState([tree.rootId], points, points);
   }
   function grantPoints(tree, state, amount) {
     const { allocated } = assertState(tree, state);
     if (!Number.isSafeInteger(amount) || amount < 1 || amount > MAX_POINTS || state.totalPoints + amount > MAX_POINTS) fail('Granted points must be a positive bounded integer');
-    return makeState(allocated, state.unspentPoints + amount, state.totalPoints + amount);
+    return evolveState(state, allocated, state.unspentPoints + amount, state.totalPoints + amount);
   }
   function allocateNode(tree, state, nodeId) {
     const { data, allocated } = assertState(tree, state);
@@ -229,18 +260,21 @@
     for (const id of adjacent) if (allocated.has(id)) { touchesAllocated = true; break; }
     if (!touchesAllocated) fail('Node must connect to the allocated network');
     allocated.add(nodeId);
-    return makeState(allocated, state.unspentPoints - 1, state.totalPoints);
+    return evolveState(state, allocated, state.unspentPoints - 1, state.totalPoints);
   }
   function removeNode(tree, state, nodeId) {
-    const { data, allocated } = assertState(tree, state);
+    const { data, allocated, anchor } = assertState(tree, state);
     if (!validId(nodeId) || !allocated.has(nodeId)) fail('Node is not allocated: ' + nodeId);
-    if (nodeId === tree.rootId) fail('The root node cannot be removed');
+    if (nodeId === anchor) fail(own(state, 'classId') ? 'The class start node cannot be removed' : 'The root node cannot be removed');
     allocated.delete(nodeId);
-    if (!connectedSet(tree.rootId, allocated, data.neighbors)) fail('Removal would disconnect allocated nodes');
-    return makeState(allocated, state.unspentPoints + 1, state.totalPoints);
+    if (!connectedSet(anchor, allocated, data.neighbors)) fail('Removal would disconnect allocated nodes');
+    return evolveState(state, allocated, state.unspentPoints + 1, state.totalPoints);
   }
   function serializeSave(tree, state) {
     assertState(tree, state);
+    if (own(state, 'classId')) {
+      return { version: 2, classId: ownValue(state, 'classId'), allocatedIds: state.allocatedIds.slice(), unspentPoints: state.unspentPoints, totalPoints: state.totalPoints };
+    }
     return { version: 1, allocatedIds: state.allocatedIds.slice(), unspentPoints: state.unspentPoints, totalPoints: state.totalPoints };
   }
   function validateSave(tree, save, constraints) {
@@ -251,13 +285,23 @@
       for (const key of Object.keys(limits)) if (key !== 'maxTotalPoints') fail('Unknown save constraint: ' + key);
       const maxTotalPoints = ownValue(limits, 'maxTotalPoints');
       if (maxTotalPoints !== undefined && !validPointCount(maxTotalPoints)) fail('maxTotalPoints must be a bounded non-negative integer');
-      if (!isRecord(save) || ownValue(save, 'version') !== 1) fail('Unsupported or malformed passive save');
-      for (const key of Object.keys(save)) if (!['version', 'allocatedIds', 'unspentPoints', 'totalPoints'].includes(key)) fail('Unknown save field: ' + key);
-      for (const key of ['version', 'allocatedIds', 'unspentPoints', 'totalPoints']) if (!own(save, key)) fail('Missing save field: ' + key);
+      const version = isRecord(save) ? ownValue(save, 'version') : undefined;
+      if (version !== 1 && version !== 2) fail('Unsupported or malformed passive save');
+      // v1: legacy state anchored at the tree root. v2: class state; it must
+      // carry the classId and validates against that class's start node.
+      const fields = version === 2
+        ? ['version', 'classId', 'allocatedIds', 'unspentPoints', 'totalPoints']
+        : ['version', 'allocatedIds', 'unspentPoints', 'totalPoints'];
+      for (const key of Object.keys(save)) if (!fields.includes(key)) fail('Unknown save field: ' + key);
+      for (const key of fields) if (!own(save, key)) fail('Missing save field: ' + key);
       const state = { allocatedIds: ownValue(save, 'allocatedIds'), unspentPoints: ownValue(save, 'unspentPoints'), totalPoints: ownValue(save, 'totalPoints') };
+      if (version === 2) {
+        if (typeof ownValue(save, 'classId') !== 'string') fail('Missing save field: classId');
+        state.classId = ownValue(save, 'classId');
+      }
       assertState(tree, state);
       if (maxTotalPoints !== undefined && state.totalPoints > maxTotalPoints) fail('Save exceeds trusted maxTotalPoints');
-      return { valid: true, errors: [], state: makeState(state.allocatedIds, state.unspentPoints, state.totalPoints) };
+      return { valid: true, errors: [], state: makeState(state.allocatedIds, state.unspentPoints, state.totalPoints, state.classId) };
     } catch (error) {
       return { valid: false, errors: [error && error.message ? error.message : 'Invalid passive save'] };
     }
@@ -356,9 +400,57 @@
     });
   }
 
+  function getClassStart(tree, classId) {
+    const data = treeData(tree);
+    return data.classStarts.has(classId) ? data.classStarts.get(classId) : null;
+  }
+  function listClassStarts(tree) {
+    const data = treeData(tree);
+    const out = {};
+    for (const [classId, nodeId] of data.classStarts) {
+      Object.defineProperty(out, classId, { value: nodeId, enumerable: true, configurable: true, writable: true });
+    }
+    return deepFreeze(out);
+  }
+  // The authored shared tree: one neutral hub plus the six class starts from
+  // the ValeCharacterClasses registry (start-barbaro/feiteiceira/paladino/
+  // espadachim/andarilho/necromante). The hub is the legacy root of this tree;
+  // a class character instead anchors on its own start node, and the demo
+  // sector nodes (vigor, steady-guard, quick-step, arcane-reserve,
+  // bonded-companions) sit in the sectors the dossiers assigned to them.
+  // Directions (oeste/norte/noroeste/sul/leste/nordeste) live in the class
+  // registry's startSector; the graph itself only encodes topology.
+  function createClassTree() {
+    return createTree({
+      rootId: 'hub',
+      nodes: [
+        { id: 'hub', modifiers: {} },
+        { id: 'start-barbaro', modifiers: {}, startFor: 'barbaro' },
+        { id: 'start-feiticeira', modifiers: {}, startFor: 'feiticeira' },
+        { id: 'start-paladino', modifiers: {}, startFor: 'paladino' },
+        { id: 'start-espadachim', modifiers: {}, startFor: 'espadachim' },
+        { id: 'start-andarilho', modifiers: {}, startFor: 'andarilho' },
+        { id: 'start-necromante', modifiers: {}, startFor: 'necromante' },
+        { id: 'vigor', modifiers: { maxLife: 12, attributes: { strength: 2 } } },
+        { id: 'steady-guard', modifiers: { armor: 8, flags: { cannotBeStunned: true } } },
+        { id: 'quick-step', modifiers: { evasion: 10, attributes: { dexterity: 2 } } },
+        { id: 'arcane-reserve', modifiers: { maxMana: 8, reservationEfficiency: { mana: 3 } } },
+        { id: 'bonded-companions', modifiers: { minionLimits: { minions: 1 } } }
+      ],
+      connections: [
+        ['hub', 'start-barbaro'], ['hub', 'start-feiticeira'], ['hub', 'start-paladino'],
+        ['hub', 'start-espadachim'], ['hub', 'start-andarilho'], ['hub', 'start-necromante'],
+        ['start-barbaro', 'vigor'], ['vigor', 'steady-guard'], ['steady-guard', 'start-paladino'],
+        ['start-feiticeira', 'arcane-reserve'], ['arcane-reserve', 'bonded-companions'], ['bonded-companions', 'start-necromante'],
+        ['start-andarilho', 'quick-step'], ['quick-step', 'start-espadachim']
+      ]
+    });
+  }
+
   return Object.freeze({
     DAMAGE_TYPES, ATTRIBUTE_TYPES, RESOURCES, MINION_TYPES, FLAG_TYPES,
-    createTree, createDemoTree, createState, grantPoints, allocateNode, removeNode,
+    createTree, createDemoTree, createClassTree, getClassStart, listClassStarts,
+    createState, grantPoints, allocateNode, removeNode,
     serializeSave, validateSave, aggregateEffects, applyPassiveEffects
   });
 });
