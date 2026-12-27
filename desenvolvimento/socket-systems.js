@@ -14,7 +14,13 @@
   })();
   const api = factory(gems, equip);
   if (typeof module === 'object' && module.exports) module.exports = api;
-  if (root) root.ValeSocketSystems = api;
+  if (root) {
+    root.ValeSocketSystems = api;
+    // Ready-to-use singleton for the interface (Caio's screens); Fase 6B
+    // may swap it for an api bound to the game's save state via
+    // ValeSocketSystems.createGemApi(state).
+    if (api.createGemApi) root.valeGemAPI = api.createGemApi();
+  }
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (GemItems, Equip) {
   'use strict';
 
@@ -296,6 +302,304 @@
     return { item, generated, detached };
   }
 
+  // ---------------------------------------------------------------------
+  // Socketing RULES (classic model): a gem only enters a socket of its own
+  // color or a white socket; socketing/unsocketing is free and unlimited
+  // (PoE rule); a support only affects actives in the SAME linked group of
+  // the SAME item; duplicated supports in a group count once — the highest
+  // level copy. An active with no linked support resolves at its base.
+  // All rule functions are pure: they return new arrays/objects and throw
+  // stable errors, they never mutate the layout they receive.
+  // ---------------------------------------------------------------------
+
+  function requireGems() {
+    if (!GemItems) throw new Error('ValeGemItems module is required for gem socketing rules');
+    return GemItems;
+  }
+
+  function canSocketGem(socketColor, gemDef) {
+    if (!SOCKET_COLORS.includes(socketColor)) throw new TypeError('Unknown socket color: ' + String(socketColor));
+    if (!gemDef || typeof gemDef.color !== 'string') throw new TypeError('Gem def required');
+    return socketColor === 'white' || socketColor === gemDef.color;
+  }
+
+  function checkSocketIndex(layout, socketIdx) {
+    const n = layout && Array.isArray(layout.socketedGems) ? layout.socketedGems.length : 0;
+    if (!Number.isInteger(socketIdx) || socketIdx < 0 || socketIdx >= n) {
+      throw new RangeError('Socket index out of range: ' + String(socketIdx));
+    }
+  }
+
+  // Returns a NEW socketedGems array with the gem placed, or throws.
+  function socketGem(layout, socketIdx, gemInstance) {
+    const G = requireGems();
+    checkSocketIndex(layout, socketIdx);
+    if (!gemInstance || typeof gemInstance.uid !== 'string') throw new TypeError('Gem instance required');
+    const def = G.getGemDef(gemInstance.defId);
+    if (layout.socketedGems[socketIdx] !== null) throw new TypeError('Socket already occupied: ' + String(socketIdx));
+    if (layout.socketedGems.includes(gemInstance.uid)) throw new TypeError('Gem already socketed in this item: ' + gemInstance.uid);
+    const color = layout.colors[socketIdx];
+    if (!canSocketGem(color, def)) {
+      throw new TypeError('Gem color ' + def.color + ' does not fit ' + color + ' socket');
+    }
+    const next = layout.socketedGems.slice();
+    next[socketIdx] = gemInstance.uid;
+    return Object.freeze(next);
+  }
+
+  // Returns a NEW socketedGems array with the socket emptied, or throws.
+  function unsocketGem(layout, socketIdx) {
+    checkSocketIndex(layout, socketIdx);
+    if (layout.socketedGems[socketIdx] === null) throw new TypeError('Socket is empty: ' + String(socketIdx));
+    const next = layout.socketedGems.slice();
+    next[socketIdx] = null;
+    return Object.freeze(next);
+  }
+
+  // The supports of one group that ACTUALLY apply to an active: same group,
+  // tag restrictions satisfied, duplicates collapsed to the highest level.
+  function linkedSupportsFor(activeInstance, groupInstances) {
+    const G = requireGems();
+    const activeDef = G.getGemDef(activeInstance && activeInstance.defId);
+    if (activeDef.kind !== 'active') throw new TypeError('Not an active gem: ' + String(activeInstance && activeInstance.defId));
+    const best = new Map();
+    for (const inst of groupInstances || []) {
+      if (!inst || inst.uid === activeInstance.uid) continue;
+      const def = G.getGemDef(inst.defId);
+      if (def.kind !== 'support') continue;
+      if (!G.supportAppliesTo(def, activeDef)) continue;
+      const current = best.get(def.id);
+      if (!current || inst.level > current.level) best.set(def.id, inst);
+    }
+    return Object.freeze([...best.values()]);
+  }
+
+  // Resolve one active gem against the instances of its linked group.
+  // Aggregation mirrors gem-systems (increased summed, more multiplied,
+  // hits = max, onKillHeal summed) over gem-items' level/quality-scaled
+  // modifiers; with the five legacy supports at level 1 / quality 0 the
+  // numbers equal gem-systems.resolveSkill with the sword equipped (the
+  // legacy sword gating does not apply here — the item IS the carrier).
+  function resolveActiveSkill(activeInstance, groupInstances) {
+    const G = requireGems();
+    const activeDef = G.getGemDef(activeInstance && activeInstance.defId);
+    if (activeDef.kind !== 'active') throw new TypeError('Not an active gem: ' + String(activeInstance && activeInstance.defId));
+    const supports = linkedSupportsFor(activeInstance, groupInstances);
+    let areaIncreased = 0, rateIncreased = 0, damageIncreased = 0, onKillHeal = 0;
+    let hits = activeDef.base.hits;
+    let manaMultiplier = 1;
+    const moreFactors = [];
+    for (const inst of supports) {
+      const def = G.getGemDef(inst.defId);
+      manaMultiplier *= def.manaMultiplier;
+      const m = G.effectiveModifiers(inst);
+      if (m.areaIncreased) areaIncreased += m.areaIncreased;
+      if (m.rateIncreased) rateIncreased += m.rateIncreased;
+      if (m.damageIncreased) damageIncreased += m.damageIncreased;
+      if (m.onKillHeal) onKillHeal += m.onKillHeal;
+      if (m.hits) hits = Math.max(hits, m.hits);
+      if (m.perHitMore !== undefined) moreFactors.push(m.perHitMore);
+    }
+    let perHitFactor = activeDef.base.perHitFactor;
+    for (const factor of moreFactors) perHitFactor *= factor;
+    const base = activeDef.base;
+    return deepFreeze({
+      gemUid: activeInstance.uid,
+      defId: activeDef.id,
+      level: activeInstance.level,
+      area: base.area * (1 + areaIncreased),
+      rate: base.rate * (1 + rateIncreased),
+      damage: base.damage * (1 + damageIncreased),
+      hits,
+      perHitFactor,
+      onKillHeal: base.onKillHeal + onKillHeal,
+      manaCost: activeDef.manaCost * manaMultiplier,
+      manaMultiplier,
+      supports: Object.freeze(supports.map(inst => inst.uid)),
+      supportDefs: Object.freeze(supports.map(inst => inst.defId))
+    });
+  }
+
+  // Resolve every active in a layout (from ensureSocketLayout) against a
+  // uid -> instance map (Map or plain object).
+  function resolveSocketedSkills(layout, gemsByUid) {
+    const G = requireGems();
+    if (!layout || !Array.isArray(layout.groups) || !Array.isArray(layout.socketedGems)) {
+      throw new TypeError('Socket layout required');
+    }
+    const byUid = gemsByUid instanceof Map ? gemsByUid : new Map(Object.entries(gemsByUid || {}));
+    const results = [];
+    for (const group of layout.groups) {
+      const instances = [];
+      for (const idx of group) {
+        const uid = layout.socketedGems[idx];
+        if (uid === null || uid === undefined) continue;
+        const inst = byUid.get(uid);
+        if (!inst) throw new TypeError('Unknown gem instance id: ' + String(uid));
+        instances.push(inst);
+      }
+      for (const inst of instances) {
+        if (G.getGemDef(inst.defId).kind === 'active') results.push(resolveActiveSkill(inst, instances));
+      }
+    }
+    return deepFreeze(results);
+  }
+
+  // ---------------------------------------------------------------------
+  // valeGemAPI: the stateful facade the interface (Caio) consumes. It owns
+  // a MINIMAL state (registered items + gem instances + the unsocketed
+  // inventory) so the screens can be built and tested now; Fase 6B plugs
+  // the same facade onto the game's real state/save (createGemApi(state)
+  // with state = { items: Map, gems: Map, inventory: [], nextGemSeq }).
+  // Signatures match the contract: socketGem(itemId, socketIdx, gemId),
+  // unsocketGem(itemId, socketIdx), getItemSockets(itemId),
+  // getGemInventory(). Every error is a stable TypeError/RangeError.
+  // ---------------------------------------------------------------------
+
+  function createGemState() {
+    return { items: new Map(), gems: new Map(), inventory: [], nextGemSeq: 1 };
+  }
+
+  function createGemApi(state) {
+    const G = requireGems();
+    const st = state || createGemState();
+
+    function getItem(itemId) {
+      const item = st.items.get(itemId);
+      if (!item) throw new TypeError('Unknown item id: ' + String(itemId));
+      return item;
+    }
+
+    function getGem(gemUid) {
+      const gem = st.gems.get(gemUid);
+      if (!gem) throw new TypeError('Unknown gem instance id: ' + String(gemUid));
+      return gem;
+    }
+
+    function describeGem(inst) {
+      const def = G.getGemDef(inst.defId);
+      return Object.freeze({
+        uid: inst.uid, defId: inst.defId, name: def.name, kind: inst.kind, color: inst.color,
+        level: inst.level, xp: inst.xp, quality: inst.quality
+      });
+    }
+
+    function layoutOf(item) {
+      return {
+        colors: item.socketColors,
+        groups: item.socketGroups,
+        groupOf: groupIdsFor(item.socketGroups, item.socketCount),
+        socketedGems: item.socketedGems
+      };
+    }
+
+    function snapshot(item) {
+      const groupOf = groupIdsFor(item.socketGroups, item.socketCount);
+      return deepFreeze({
+        itemId: item.id,
+        socketCount: item.socketCount,
+        sockets: item.socketColors.map((color, i) => {
+          const uid = item.socketedGems[i];
+          return { index: i, color, group: groupOf[i], gem: uid ? describeGem(getGem(uid)) : null };
+        })
+      });
+    }
+
+    function findSocketedAt(gemUid) {
+      for (const item of st.items.values()) {
+        const idx = item.socketedGems.indexOf(gemUid);
+        if (idx !== -1) return { item, socketIdx: idx };
+      }
+      return null;
+    }
+
+    const api = {
+      state: st,
+
+      // Register an item (ensures its socket layout; detached gems from a
+      // corrupt layout return to the inventory). `options.random` is the
+      // injectable RNG used when a layout has to be rolled.
+      registerItem(item, options) {
+        if (!item || typeof item.id !== 'string' || !item.id) throw new TypeError('Item with an id required');
+        if (st.items.has(item.id)) throw new TypeError('Item already registered: ' + item.id);
+        const { detached } = attachSocketLayout(item, options);
+        st.items.set(item.id, item);
+        for (const uid of detached) if (st.gems.has(uid) && !st.inventory.includes(uid)) st.inventory.push(uid);
+        return snapshot(item);
+      },
+
+      // Create a gem instance straight into the unsocketed inventory
+      // (drops/rewards call this in Fase 6B; tests and the UI use it now).
+      addGem(defId, options) {
+        const opts = options && typeof options === 'object' ? options : {};
+        let uid = opts.uid;
+        if (uid === undefined) {
+          do { uid = 'gem-' + (st.nextGemSeq++); } while (st.gems.has(uid));
+        } else if (st.gems.has(uid)) {
+          throw new TypeError('Duplicate gem instance id: ' + String(uid));
+        }
+        const inst = G.createGemInstance(defId, { ...opts, uid });
+        st.gems.set(uid, inst);
+        st.inventory.push(uid);
+        return describeGem(inst);
+      },
+
+      socketGem(itemId, socketIdx, gemUid) {
+        const item = getItem(itemId);
+        const gem = getGem(gemUid);
+        if (findSocketedAt(gemUid)) throw new TypeError('Gem already socketed: ' + String(gemUid));
+        const invIdx = st.inventory.indexOf(gemUid);
+        if (invIdx === -1) throw new TypeError('Gem not in inventory: ' + String(gemUid));
+        item.socketedGems = socketGem(layoutOf(item), socketIdx, gem).slice();
+        st.inventory.splice(invIdx, 1);
+        return snapshot(item);
+      },
+
+      unsocketGem(itemId, socketIdx) {
+        const item = getItem(itemId);
+        const uid = Number.isInteger(socketIdx) ? item.socketedGems[socketIdx] : undefined;
+        item.socketedGems = unsocketGem(layoutOf(item), socketIdx).slice();
+        st.inventory.push(uid);
+        return snapshot(item);
+      },
+
+      getItemSockets(itemId) {
+        return snapshot(getItem(itemId));
+      },
+
+      getGemInventory() {
+        return deepFreeze(st.inventory.map(uid => describeGem(getGem(uid))));
+      },
+
+      resolveItem(itemId) {
+        const item = getItem(itemId);
+        return resolveSocketedSkills(layoutOf(item), st.gems);
+      },
+
+      // Character xp hook (Fase 6B calls this from the xp pipeline): every
+      // SOCKETED gem gains 10% of the gain; unsocketed gems gain nothing.
+      // Returns the level-ups that happened.
+      grantCharacterXp(characterXpGain) {
+        const share = G.socketedXpShare(characterXpGain);
+        const levelUps = [];
+        if (share > 0) {
+          for (const item of st.items.values()) {
+            for (const uid of item.socketedGems) {
+              if (!uid) continue;
+              const result = G.gainGemXp(getGem(uid), share);
+              if (result.gem !== st.gems.get(uid)) st.gems.set(uid, result.gem);
+              if (result.toLevel > result.fromLevel) {
+                levelUps.push(Object.freeze({ gemUid: uid, itemId: item.id, fromLevel: result.fromLevel, toLevel: result.toLevel }));
+              }
+            }
+          }
+        }
+        return deepFreeze(levelUps);
+      }
+    };
+    return Object.freeze(api);
+  }
+
   return Object.freeze({
     WHITE_SOCKET_CHANCE,
     COLOR_WEIGHT_FLOOR,
@@ -315,6 +619,14 @@
     socketCountOf,
     isValidLayout,
     ensureSocketLayout,
-    attachSocketLayout
+    attachSocketLayout,
+    canSocketGem,
+    socketGem,
+    unsocketGem,
+    linkedSupportsFor,
+    resolveActiveSkill,
+    resolveSocketedSkills,
+    createGemState,
+    createGemApi
   });
 });
