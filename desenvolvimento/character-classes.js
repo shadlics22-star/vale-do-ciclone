@@ -7,11 +7,18 @@
   'use strict';
 
   // Character class registry for Vale do Ciclone. Pure data + factory helpers:
-  // the six authored classes share one passive tree; each class only differs by
+  // the seven authored classes share one passive tree; each class only differs by
   // its base attributes (a closed budget of 30, the current 10/10/10 baseline),
   // its start node on the shared tree and its sector. Derived stats are never
   // recomputed here: they come from ValeCombatSystems.createCombatant, the same
   // formulas the game already uses for player and monsters alike.
+  //
+  // primaryAttribute convention: a slash-joined list of attribute keys
+  // ('strength', 'strength/intelligence' for hybrids). The one consumer that
+  // parses it — the class-selection screen's label helper — splits on '/'
+  // and maps each key to a display label, so the value must always be a
+  // string of valid keys. The balanced Errante is the triple hybrid:
+  // 'strength/dexterity/intelligence' renders as all three labels.
   const ATTRIBUTE_BUDGET = 30;
 
   const CLASS_DEFS = [
@@ -68,6 +75,15 @@
       baseAttributes: { strength: 7, dexterity: 9, intelligence: 14 },
       startNodeId: 'start-necromante',
       startSector: 'nordeste'
+    },
+    {
+      id: 'errante',
+      displayName: 'Errante',
+      title: 'Sem pátria nem rumo fixo: parte do centro da árvore e pode tomar qualquer caminho.',
+      primaryAttribute: 'strength/dexterity/intelligence',
+      baseAttributes: { strength: 10, dexterity: 10, intelligence: 10 },
+      startNodeId: 'start-errante',
+      startSector: 'centro'
     }
   ];
 
