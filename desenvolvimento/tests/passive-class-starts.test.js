@@ -25,7 +25,10 @@ const SECTOR_NODE = {
   paladino: 'steady-guard',
   espadachim: 'quick-step',
   andarilho: 'quick-step',
-  necromante: 'bonded-companions'
+  necromante: 'bonded-companions',
+  // The Errante has no sector of its own: its first step out of the center
+  // start is the hub itself.
+  errante: 'hub'
 };
 const FOREIGN_ONLY_NODE = {
   barbaro: 'arcane-reserve',
@@ -33,7 +36,10 @@ const FOREIGN_ONLY_NODE = {
   paladino: 'vigor',
   espadachim: 'arcane-reserve',
   andarilho: 'vigor',
-  necromante: 'quick-step'
+  necromante: 'quick-step',
+  // From the center start only the hub is adjacent, so any sector node is
+  // reachable only through foreign territory for the Errante.
+  errante: 'vigor'
 };
 
 test('class tree exposes one start per registered class, matching the class registry', () => {

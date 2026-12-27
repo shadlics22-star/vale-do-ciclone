@@ -11,10 +11,11 @@ const EXPECTED = [
   ['paladino',   { strength: 13, dexterity: 7,  intelligence: 10 }, 76, 50, 5,   14],
   ['espadachim', { strength: 12, dexterity: 13, intelligence: 5  }, 74, 40, 2.5, 26],
   ['andarilho',  { strength: 8,  dexterity: 16, intelligence: 6  }, 66, 42, 3,   32],
-  ['necromante', { strength: 7,  dexterity: 9,  intelligence: 14 }, 64, 58, 7,   18]
+  ['necromante', { strength: 7,  dexterity: 9,  intelligence: 14 }, 64, 58, 7,   18],
+  ['errante',    { strength: 10, dexterity: 10, intelligence: 10 }, 70, 50, 5,   20]
 ];
 
-test('registry exposes exactly the six authored classes in fixed order', () => {
+test('registry exposes exactly the seven authored classes in fixed order', () => {
   const list = classes.listClasses();
   assert.deepEqual(list.map(d => d.id), EXPECTED.map(e => e[0]));
   for (const def of list) {
@@ -24,8 +25,8 @@ test('registry exposes exactly the six authored classes in fixed order', () => {
     assert.ok(def.startNodeId.length > 0);
     assert.ok(Object.isFrozen(def), 'class defs are frozen');
   }
-  assert.equal(new Set(list.map(d => d.startNodeId)).size, 6, 'each class has its own start node');
-  assert.equal(new Set(list.map(d => d.startSector)).size, 6, 'each class starts in its own sector');
+  assert.equal(new Set(list.map(d => d.startNodeId)).size, 7, 'each class has its own start node');
+  assert.equal(new Set(list.map(d => d.startSector)).size, 7, 'each class starts in its own sector');
 });
 
 test('every class spends the same closed attribute budget of 30', () => {
@@ -38,7 +39,7 @@ test('every class spends the same closed attribute budget of 30', () => {
   }
 });
 
-test('derived stats match the existing createCombatant formulas for all six classes', () => {
+test('derived stats match the existing createCombatant formulas for all seven classes', () => {
   for (const [id, attrs, life, mana, shield, evasion] of EXPECTED) {
     const derived = classes.getDerivedStats(id, combat);
     assert.deepEqual(derived.attributes, attrs, id);

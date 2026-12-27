@@ -51,8 +51,8 @@ test('valeCharacterAPI exposes a read-only catalog getter for the screen', () =>
   const api = game.window.valeCharacterAPI;
   assert.equal(typeof api.getCharacterClasses, 'function');
   const defs = api.getCharacterClasses();
-  assert.deepEqual(defs.map(d => d.id), ['barbaro', 'feiticeira', 'paladino', 'espadachim', 'andarilho', 'necromante']);
-  assert.deepEqual(defs.map(d => d.displayName), ['Bárbaro', 'Feiticeira', 'Paladino', 'Espadachim', 'Andarilho', 'Necromante']);
+  assert.deepEqual(defs.map(d => d.id), ['barbaro', 'feiticeira', 'paladino', 'espadachim', 'andarilho', 'necromante', 'errante']);
+  assert.deepEqual(defs.map(d => d.displayName), ['Bárbaro', 'Feiticeira', 'Paladino', 'Espadachim', 'Andarilho', 'Necromante', 'Errante']);
   for (const def of defs) {
     const total = def.baseAttributes.strength + def.baseAttributes.dexterity + def.baseAttributes.intelligence;
     assert.equal(total, classes.ATTRIBUTE_BUDGET, def.id + ' spends exactly the 30-point budget');
@@ -90,13 +90,13 @@ test('the screen markup exists and its code consumes the catalog without duplica
   assert.ok(!/strength\s*:\s*\d/.test(block), 'screen code must not hardcode attribute values');
 });
 
-test('fresh boot opens the selection screen with the six catalog cards', () => {
+test('fresh boot opens the selection screen with the seven catalog cards', () => {
   const game = browser();
   assert.equal(game.get('#classSelect').hidden, false, 'screen is shown for a new game');
   assert.equal(game.get('#classConfirm').hidden, false, 'confirm is available in new-game mode');
   const cards = game.get('#classCards').children;
-  assert.equal(cards.length, 6);
-  assert.deepEqual(cards.map(c => c.dataset.classId), ['barbaro', 'feiticeira', 'paladino', 'espadachim', 'andarilho', 'necromante']);
+  assert.equal(cards.length, 7);
+  assert.deepEqual(cards.map(c => c.dataset.classId), ['barbaro', 'feiticeira', 'paladino', 'espadachim', 'andarilho', 'necromante', 'errante']);
   assert.ok(cards[0].innerHTML.includes('Bárbaro'));
   assert.ok(cards[0].innerHTML.includes('Força bruta do Vale'), 'flavor comes from the catalog title');
   assert.ok(cards[0].innerHTML.includes('<b>16</b>'), 'FOR 16 rendered from baseAttributes');
@@ -141,7 +141,7 @@ test('consultation from a running game shows the current class and never forces 
   assert.equal(game.get('#classSelect').hidden, false, 'Ver classes opens the consultation');
   assert.equal(game.get('#classConfirm').hidden, true, 'no confirm (no forced restart) in consultation');
   const cards = game.get('#classCards').children;
-  assert.equal(cards.length, 6);
+  assert.equal(cards.length, 7);
   assert.ok(cards[2].classList.contains('sel'), 'current class card is highlighted');
   assert.ok(game.get('#classSelectNote').textContent.includes('atual'));
   game.get('#classClose').click();
