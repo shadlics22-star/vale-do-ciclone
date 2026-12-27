@@ -215,6 +215,72 @@ test('destroying an item returns its socketed gems to the gem bag — gems are n
   assert.equal(game.window.valeGemAPI.getGemInventory()[0].defId, 'ciclone');
 });
 
+function craftBagItem(save, overrides = {}) {
+  const item = { id: 'craft-1', name: 'Item de Teste', effect: '', short: 'Teste', on: false, dmg: 0, hp: 0, move: 0,
+    slot: 'head', slotKey: 'head', rarity: 'common', socketCount: 0, baseId: 'elmos-1', baseClass: 'elmos',
+    strength: 0, dexterity: 0, intelligence: 0, armor: 0, evasion: 0, mana: 0, energyShield: 0, blockChance: 0,
+    fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, ...overrides };
+  save.gear.push(item); save.inventory.push(item.id);
+  return item;
+}
+
+test('sell price formula: item level (base minLevel) x rarity x sockets, pinned values', () => {
+  const game = browser();
+  const s = exportSave(game);
+  craftBagItem(s, { id: 'craft-weak', rarity: 'common', baseId: 'elmos-1', socketCount: 1 });
+  craftBagItem(s, { id: 'craft-mid', rarity: 'rare', baseId: 'espadas-1h-2', socketCount: 4, slot: 'sword', slotKey: 'sword', baseClass: 'espadas-1h' });
+  craftBagItem(s, { id: 'craft-strong', rarity: 'epic', baseId: 'armaduras-3', socketCount: 6, slot: 'body', slotKey: 'body', baseClass: 'armaduras' });
+  importSave(game, s);
+  const shop = game.window.valeShopAPI;
+  // (4 + 6*minLevel) * rarityMult * (1 + 0.10*sockets); minLevel: tier1=1, tier2=4, tier3=8
+  assert.equal(shop.getSellPrice('craft-weak'), 11, 'common tier 1, 1 socket: 10 * 1 * 1.1');
+  assert.equal(shop.getSellPrice('craft-mid'), 157, 'rare tier 2, 4 sockets: 28 * 4 * 1.4 = 156.8 -> 157');
+  assert.equal(shop.getSellPrice('craft-strong'), 749, 'epic tier 3, 6 sockets: 52 * 9 * 1.6 = 748.8 -> 749');
+  assert.ok(shop.getSellPrice('craft-strong') > 50 * shop.getSellPrice('craft-weak'), 'top item is worth orders of magnitude more');
+  assert.throws(() => shop.getSellPrice('nope'), /Unknown item id/);
+});
+
+test('selling a bag item credits gold, removes the item and returns its socketed gems first', () => {
+  const game = browser();
+  const s = exportSave(game);
+  craftBagItem(s, { id: 'craft-gem', rarity: 'rare', baseId: 'elmos-2', socketCount: 2,
+    socketColors: ['red', 'red'], socketGroups: [[0, 1]], socketedGems: ['gem-9', null] });
+  s.gemState = { gems: [{ uid: 'gem-9', defId: 'dano-ampliado', level: 3, xp: 10, quality: 0 }], inventory: [], nextGemSeq: 10 };
+  importSave(game, s);
+  const price = game.window.valeShopAPI.sellItem('craft-gem');
+  assert.equal(price, 134, 'rare tier 2 (minLevel 4), 2 sockets: 28 * 4 * 1.2 = 134.4 -> 134');
+  const after = exportSave(game);
+  assert.equal(after.gold, price, 'gold credited in the same operation (gold already lived in the save)');
+  assert.ok(!after.gear.some(g => g.id === 'craft-gem'), 'item left the bag');
+  assert.deepEqual(after.gemState.gems.map(g => g.uid), ['gem-9'], 'the socketed gem was NOT sold or deleted');
+  assert.deepEqual(after.gemState.inventory, ['gem-9'], 'and it returned to the gem bag before the sale');
+  assert.throws(() => game.window.valeShopAPI.sellItem('base-0'), /equipped/, 'equipped items must be unequipped first');
+  assert.throws(() => game.window.valeShopAPI.sellItem('craft-gem'), /Unknown item id/, 'already sold');
+});
+
+test('selling respects the 10-item floor of the save format', () => {
+  const game = browser();
+  const s = exportSave(game);
+  const ring = s.gear.find(g => g.id === 'base-9');
+  ring.on = false; s.inventory = ['base-9']; s.selectedBagId = 'base-9';
+  importSave(game, s);
+  assert.throws(() => game.window.valeShopAPI.sellItem('base-9'), /at least 10/);
+});
+
+test('bag UI sells the selected item and shows the price on the button', () => {
+  const game = browser();
+  const s = exportSave(game);
+  craftBagItem(s, { id: 'craft-ui', rarity: 'common', baseId: 'elmos-1', socketCount: 1 });
+  importSave(game, s);
+  game.get('#tabInventory').click();
+  game.get('#baggrid').children[0].click();
+  assert.equal(game.get('#bagSell').disabled, false);
+  assert.equal(game.get('#bagSell').textContent, 'Vender · 11 ouro');
+  game.get('#bagSell').click();
+  assert.match(game.get('#feedback').textContent, /vendido por 11 ouro/);
+  assert.equal(exportSave(game).gold, 11);
+});
+
 test('without the new modules the game boots and saves exactly as before (fallback)', () => {
   const game = browser(null, { noGemItems: true, noSockets: true });
   assert.equal(game.window.valeGemAPI, null);
