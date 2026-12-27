@@ -135,6 +135,86 @@ test('corrupt gem wiring in a save is rejected and the current game is untouched
   assert.match(game.get('#saveStatus').textContent, /recusada/i, 'unknown gem def is refused');
 });
 
+const MON = hp => ({ x: 165, y: 112, hp, max: 10000, speed: 0, damage: 0, hit: 999, phase: 0, tough: false, flash: 0 });
+function scenario(game, monsters, extra = {}) {
+  const s = exportSave(game);
+  s.hp = 100; s.respawn = 0; s.attackTimer = 5; s.manualTimer = 0;
+  s.world.player = { x: 165, y: 112 };
+  s.world.monsters = monsters;
+  Object.assign(s, extra);
+  importSave(game, s);
+  return game;
+}
+
+test('item drops are generated with a full socket layout and registered in the API', () => {
+  const game = scenario(browser(), [MON(35)]); // 35 HP = exactly one legacy swing (27 x 0.65 x 2)
+  game.window.valePhaserHooks.pointer(); // first kill always drops an item
+  game.window.valePhaserHooks.update(0.016); // one tick filters the corpse so the save stays valid
+  const save = exportSave(game);
+  const drop = save.gear.find(g => g.id.startsWith('drop-'));
+  assert.ok(drop, 'a drop entered the gear list');
+  assert.equal(drop.socketColors.length, drop.socketCount, 'colors generated at creation, not only on load');
+  assert.equal(drop.socketedGems.length, drop.socketCount);
+  assert.deepEqual(drop.socketedGems, Array(drop.socketCount).fill(null));
+  assert.deepEqual(drop.socketGroups.flat().slice().sort((a, b) => a - b), Array.from({ length: drop.socketCount }, (_, i) => i));
+  assert.equal(game.window.valeGemAPI.getItemSockets(drop.id).socketCount, drop.socketCount, 'drop is registered in valeGemAPI');
+  assert.deepEqual(save.gemState.gems, [], 'no gem dropped on a 0.99 roll (6% chance missed)');
+});
+
+test('boss kills always drop a gem into the gem bag', () => {
+  const game = browser();
+  const s = exportSave(game);
+  s.hp = 100; s.respawn = 0; s.attackTimer = 5; s.manualTimer = 0;
+  s.world.player = { x: 165, y: 112 };
+  s.world.monsters = [{ ...MON(35), boss: true }];
+  s.world.bossSpawned = true;
+  importSave(game, s);
+  game.window.valePhaserHooks.pointer();
+  game.window.valePhaserHooks.update(0.016);
+  const save = exportSave(game);
+  assert.equal(save.gemState.gems.length, 1, 'exactly one gem from the boss');
+  assert.equal(save.gemState.gems[0].defId, 'brasa-da-cratera', 'deterministic roll: 0.99 -> support #7');
+  assert.deepEqual(save.gemState.inventory, [save.gemState.gems[0].uid], 'the gem waits in the gem bag');
+  assert.equal(game.window.valeGemAPI.getGemInventory().length, 1);
+});
+
+test('normal kills drop gems at the documented chance (roll forced to 0)', () => {
+  const game = scenario(browser(null, { random: () => 0 }), [MON(35)]);
+  game.window.valePhaserHooks.pointer();
+  game.window.valePhaserHooks.update(0.016);
+  const save = exportSave(game);
+  assert.equal(save.gemState.gems.length, 1);
+  assert.equal(save.gemState.gems[0].defId, 'ciclone', 'roll 0 -> active pool, first active');
+  assert.deepEqual(save.gemState.inventory, [save.gemState.gems[0].uid]);
+});
+
+test('destroying an item returns its socketed gems to the gem bag — gems are never deleted', () => {
+  const game = browser();
+  const s = exportSave(game);
+  const sword = s.gear.find(g => g.id === 'base-0');
+  sword.socketColors = ['red', 'red', 'red', 'red', 'red', 'red'];
+  sword.socketGroups = [[0, 1, 2, 3, 4, 5]];
+  sword.socketedGems = ['gem-1', null, null, null, null, null];
+  s.gemState = { gems: [{ uid: 'gem-1', defId: 'ciclone', level: 1, xp: 0, quality: 0 }], inventory: [], nextGemSeq: 2 };
+  s.world.player = { x: 165, y: 112 };
+  s.world.monsters = [MON(35)];
+  importSave(game, s);
+  assert.deepEqual(game.window.valeGemAPI.getGemInventory(), [], 'gem starts socketed, not in the bag');
+
+  // One kill first: the drop takes the gear list to 11 items, above the
+  // save format's 10-item floor, so destroying the sword stays valid.
+  game.window.valePhaserHooks.pointer();
+  game.window.valePhaserHooks.update(0.016);
+  game.get('#tabGear').click();
+  game.get('#equipDestroy').click();
+
+  const after = exportSave(game);
+  assert.ok(!after.gear.some(g => g.id === 'base-0'), 'sword destroyed');
+  assert.deepEqual(after.gemState.gems.map(g => g.uid), ['gem-1'], 'the gem instance still exists');
+  assert.deepEqual(after.gemState.inventory, ['gem-1'], 'and it is back in the gem bag');
+  assert.equal(game.window.valeGemAPI.getGemInventory()[0].defId, 'ciclone');
+});
+
 test('without the new modules the game boots and saves exactly as before (fallback)', () => {
   const game = browser(null, { noGemItems: true, noSockets: true });
   assert.equal(game.window.valeGemAPI, null);
