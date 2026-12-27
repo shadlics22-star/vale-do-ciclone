@@ -78,3 +78,80 @@ test('getCharacterClasses degrades to an empty list without the classes module',
   assert.deepEqual([...game.window.valeCharacterAPI.getCharacterClasses()], [], 'empty list (spread: the fallback [] is born in the page realm)');
   assert.equal(game.window.valeCharacterAPI.getCharacterClassId(), null);
 });
+
+test('the screen markup exists and its code consumes the catalog without duplicating it', () => {
+  for (const id of ['classSelect', 'classSelectTitle', 'classSelectNote', 'classCards', 'classConfirm', 'classClose', 'classView'])
+    assert.ok(html.includes('id="' + id + '"'), 'markup has #' + id);
+  const block = inline.slice(inline.indexOf('// [class-select]'), inline.indexOf('// [/class-select]'));
+  assert.ok(block.includes('getCharacterClasses()'), 'screen renders from the catalog getter');
+  assert.ok(block.includes('valeCharacterAPI.newGameWithClass'), 'confirmation goes through the API');
+  for (const name of ['Bárbaro', 'Feiticeira', 'Paladino', 'Espadachim', 'Andarilho', 'Necromante'])
+    assert.ok(!block.includes(name), 'screen code must not hardcode the class name ' + name);
+  assert.ok(!/strength\s*:\s*\d/.test(block), 'screen code must not hardcode attribute values');
+});
+
+test('fresh boot opens the selection screen with the six catalog cards', () => {
+  const game = browser();
+  assert.equal(game.get('#classSelect').hidden, false, 'screen is shown for a new game');
+  assert.equal(game.get('#classConfirm').hidden, false, 'confirm is available in new-game mode');
+  const cards = game.get('#classCards').children;
+  assert.equal(cards.length, 6);
+  assert.deepEqual(cards.map(c => c.dataset.classId), ['barbaro', 'feiticeira', 'paladino', 'espadachim', 'andarilho', 'necromante']);
+  assert.ok(cards[0].innerHTML.includes('Bárbaro'));
+  assert.ok(cards[0].innerHTML.includes('Força bruta do Vale'), 'flavor comes from the catalog title');
+  assert.ok(cards[0].innerHTML.includes('<b>16</b>'), 'FOR 16 rendered from baseAttributes');
+  assert.equal(game.get('#classConfirm').textContent, 'Começar como Bárbaro', 'first catalog class is preselected');
+});
+
+test('choosing the Feiticeira card and confirming starts the game with her attributes', () => {
+  const game = browser();
+  game.get('#classCards').children[1].click();
+  assert.equal(game.get('#classConfirm').textContent, 'Começar como Feiticeira');
+  game.get('#classConfirm').click();
+  assert.equal(game.window.valeCharacterAPI.getCharacterClassId(), 'feiticeira');
+  assert.equal(game.get('#classSelect').hidden, true, 'screen closes after confirmation');
+  assert.ok(game.get('#defenseSummary').textContent.startsWith('Força 6 · Destreza 8 · Inteligência 16'));
+});
+
+test('choosing the Bárbaro card and confirming starts the game at 16/8/6', () => {
+  const game = browser();
+  game.get('#classCards').children[0].click();
+  game.get('#classConfirm').click();
+  assert.equal(game.window.valeCharacterAPI.getCharacterClassId(), 'barbaro');
+  assert.ok(game.get('#defenseSummary').textContent.startsWith('Força 16 · Destreza 8 · Inteligência 6'));
+});
+
+test('dismissing the screen keeps the legacy no-class game untouched', () => {
+  const game = browser();
+  game.get('#classClose').click();
+  assert.equal(game.get('#classSelect').hidden, true);
+  assert.equal(game.window.valeCharacterAPI.getCharacterClassId(), null);
+  assert.ok(game.get('#defenseSummary').textContent.startsWith('Força 10 · Destreza 10 · Inteligência 10'));
+});
+
+test('consultation from a running game shows the current class and never forces a change', () => {
+  const first = browser();
+  first.window.valeCharacterAPI.newGameWithClass('paladino');
+  first.get('#saveExport').click();
+  const saved = first.get('#saveJson').value;
+  const game = browser({ valeCicloneSave: saved });
+  assert.equal(game.window.valeCharacterAPI.getCharacterClassId(), 'paladino');
+  assert.equal(game.get('#classSelect').hidden, true, 'a restored game does not open the screen');
+  game.get('#classView').click();
+  assert.equal(game.get('#classSelect').hidden, false, 'Ver classes opens the consultation');
+  assert.equal(game.get('#classConfirm').hidden, true, 'no confirm (no forced restart) in consultation');
+  const cards = game.get('#classCards').children;
+  assert.equal(cards.length, 6);
+  assert.ok(cards[2].classList.contains('sel'), 'current class card is highlighted');
+  assert.ok(game.get('#classSelectNote').textContent.includes('atual'));
+  game.get('#classClose').click();
+  assert.equal(game.get('#classSelect').hidden, true);
+  assert.equal(game.window.valeCharacterAPI.getCharacterClassId(), 'paladino', 'class unchanged after consultation');
+});
+
+test('without the classes module the screen stays closed and the view button is inert', () => {
+  const game = browser(null, { noClasses: true });
+  assert.equal(game.get('#classSelect').hidden, true);
+  game.get('#classView').click();
+  assert.equal(game.get('#classSelect').hidden, true);
+});
