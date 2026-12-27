@@ -197,7 +197,7 @@ test('destroying an item returns its socketed gems to the gem bag — gems are n
   sword.socketedGems = ['gem-1', null, null, null, null, null];
   s.gemState = { gems: [{ uid: 'gem-1', defId: 'ciclone', level: 1, xp: 0, quality: 0 }], inventory: [], nextGemSeq: 2 };
   s.world.player = { x: 165, y: 112 };
-  s.world.monsters = [MON(35)];
+  s.world.monsters = [MON(19)]; // the socketed bare Ciclone (19 damage) is what swings now
   importSave(game, s);
   assert.deepEqual(game.window.valeGemAPI.getGemInventory(), [], 'gem starts socketed, not in the bag');
 
@@ -356,6 +356,107 @@ test('compare: an offhand candidate is inactive while a two-handed weapon is equ
   assert.equal(r.deltas.armor, 10, 'raw item deltas stay honest (+10 armor over the shield)');
   assert.equal(r.verdict, 'mais fraco', 'but it contributes 0 while the 2H sword is equipped');
   assert.ok(r.notes.some(n => n.includes('Inativo')));
+});
+
+const ALL_RED6 = ['red', 'red', 'red', 'red', 'red', 'red'];
+function socketedSwordSave(game, { colors = ALL_RED6, groups = [[0, 1, 2, 3, 4, 5]], socketed, gemsState, mana = 50, hp = 100, monsters = [] }) {
+  const s = exportSave(game);
+  const sword = s.gear.find(g => g.id === 'base-0');
+  sword.socketColors = colors; sword.socketGroups = groups; sword.socketedGems = socketed;
+  s.gemState = gemsState;
+  s.combat.mana = mana; s.hp = hp; s.respawn = 0; s.attackTimer = 5; s.manualTimer = 0;
+  s.world.player = { x: 165, y: 112 }; s.world.monsters = monsters;
+  importSave(game, s);
+  return game;
+}
+const gemInst = (uid, defId, extra = {}) => ({ uid, defId, level: 1, xp: 0, quality: 0, ...extra });
+
+test('a socketed active takes over the skill: bare Ciclone resolves at base, unsocketing restores the legacy row', () => {
+  const game = socketedSwordSave(browser(), {
+    socketed: ['gem-1', null, null, null, null, null],
+    gemsState: { gems: [gemInst('gem-1', 'ciclone')], inventory: [], nextGemSeq: 2 }
+  });
+  // The legacy row is all-on in this save, yet the numbers are the bare base:
+  assert.equal(String(game.get('#damage').textContent), '19', 'no x1.4 from the legacy row');
+  assert.equal(game.get('#area').textContent, '1,00×');
+  assert.equal(game.get('#atk').textContent, '1,0/s');
+  game.window.valeGemAPI.unsocketGem('base-0', 0);
+  game.window.valePhaserHooks.pointer(); // any swing refreshes the HUD
+  assert.equal(String(game.get('#damage').textContent), '27', 'legacy row is back: 19 x 1.4');
+  assert.equal(game.get('#area').textContent, '1,25×');
+  assert.equal(game.get('#atk').textContent, '1,3/s');
+});
+
+test('socketed Ciclone + the five legacy supports in one group equals the legacy row, pays multiplied mana and heals on kill', () => {
+  const game = socketedSwordSave(browser(), {
+    colors: ['red', 'blue', 'green', 'red', 'green', 'red'],
+    socketed: ['gem-1', 'gem-2', 'gem-3', 'gem-4', 'gem-5', 'gem-6'],
+    gemsState: { gems: [gemInst('gem-1', 'ciclone'), gemInst('gem-2', 'area-ampliada'), gemInst('gem-3', 'ritmo-acelerado'), gemInst('gem-4', 'dano-ampliado'), gemInst('gem-5', 'golpe-duplo'), gemInst('gem-6', 'cura-por-abate')], inventory: [], nextGemSeq: 7 },
+    hp: 50, monsters: [MON(35)]
+  });
+  assert.equal(String(game.get('#damage').textContent), '27');
+  assert.equal(game.get('#area').textContent, '1,25×');
+  assert.equal(game.get('#atk').textContent, '1,3/s');
+  game.window.valePhaserHooks.pointer();
+  const after = exportSave(game);
+  assert.equal(after.kills, 1);
+  // mana cost = 8 (Ciclone) x 1.10 x 1.10 x 1.20 x 1.30 x 1.00 = 15.1008
+  assert.ok(Math.abs(after.combat.mana - (50 - 15.1008)) < 0.001, 'mana paid with the product of the linked support multipliers: ' + after.combat.mana);
+  assert.equal(after.hp, 53, 'on-kill heal +3 now comes from the socketed group');
+});
+
+test('the socketed skill is mana-gated: not enough mana, no swing', () => {
+  const game = socketedSwordSave(browser(), {
+    colors: ['red', 'blue', 'green', 'red', 'green', 'red'],
+    socketed: ['gem-1', 'gem-2', 'gem-3', 'gem-4', 'gem-5', 'gem-6'],
+    gemsState: { gems: [gemInst('gem-1', 'ciclone'), gemInst('gem-2', 'area-ampliada'), gemInst('gem-3', 'ritmo-acelerado'), gemInst('gem-4', 'dano-ampliado'), gemInst('gem-5', 'golpe-duplo'), gemInst('gem-6', 'cura-por-abate')], inventory: [], nextGemSeq: 7 },
+    mana: 10, monsters: [MON(35)]
+  });
+  game.window.valePhaserHooks.pointer();
+  assert.match(game.get('#feedback').textContent, /Mana insuficiente/);
+  const after = exportSave(game);
+  assert.equal(after.kills, 0);
+  assert.equal(after.world.monsters[0].hp, 35, 'the monster was never hit');
+  assert.equal(after.combat.mana, 10, 'no mana was spent');
+});
+
+test('socketed gems gain 10% of character xp from kills and level up in the loop', () => {
+  const leveled = socketedSwordSave(browser(), {
+    socketed: ['gem-1', null, null, null, null, null],
+    gemsState: { gems: [gemInst('gem-1', 'ciclone', { xp: 79 })], inventory: [], nextGemSeq: 2 },
+    monsters: [MON(19)] // bare Ciclone swing = 19 damage, dies at exactly 0
+  });
+  leveled.window.valePhaserHooks.pointer();
+  const gem = leveled.window.valeGemAPI.getItemSockets('base-0').sockets[0].gem;
+  assert.equal(gem.level, 2, '79 + floor(10 * 0.10) = 80 xp -> level 2');
+  assert.equal(gem.xp, 0);
+  assert.equal(exportSave(leveled).gemState.gems[0].level, 2, 'the level-up is persisted');
+
+  const fresh = socketedSwordSave(browser(), {
+    socketed: ['gem-1', null, null, null, null, null],
+    gemsState: { gems: [gemInst('gem-1', 'ciclone')], inventory: [], nextGemSeq: 2 },
+    monsters: [MON(19)]
+  });
+  fresh.window.valePhaserHooks.pointer();
+  const gem2 = fresh.window.valeGemAPI.getItemSockets('base-0').sockets[0].gem;
+  assert.equal(gem2.level, 1);
+  assert.equal(gem2.xp, 1, 'one normal kill (10 xp) feeds exactly 1 xp to the socketed gem');
+});
+
+test('legacy save in the full build: identical numbers and free swings (transition rule)', () => {
+  const game = browser();
+  const s = exportSave(game);
+  delete s.gemState;
+  for (const g of s.gear) { delete g.socketColors; delete g.socketGroups; delete g.socketedGems; }
+  s.hp = 50; s.respawn = 0; s.attackTimer = 5; s.manualTimer = 0;
+  s.world.player = { x: 165, y: 112 }; s.world.monsters = [MON(35)];
+  importSave(game, s);
+  assert.equal(String(game.get('#damage').textContent), '27');
+  game.window.valePhaserHooks.pointer();
+  const after = exportSave(game);
+  assert.equal(after.kills, 1);
+  assert.equal(after.combat.mana, 50, 'no active socketed -> swings cost no mana, as always');
+  assert.equal(after.hp, 53, 'legacy heal +3 unchanged');
 });
 
 test('without the new modules the game boots and saves exactly as before (fallback)', () => {
