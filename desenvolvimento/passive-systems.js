@@ -412,14 +412,22 @@
     }
     return deepFreeze(out);
   }
-  // The authored shared tree: one neutral hub plus the six class starts from
+  // The authored shared tree: one neutral hub plus the seven class starts from
   // the ValeCharacterClasses registry (start-barbaro/feiteiceira/paladino/
-  // espadachim/andarilho/necromante). The hub is the legacy root of this tree;
-  // a class character instead anchors on its own start node, and the demo
-  // sector nodes (vigor, steady-guard, quick-step, arcane-reserve,
+  // espadachim/andarilho/necromante/errante). The hub is the legacy root of
+  // this tree; a class character instead anchors on its own start node, and
+  // the demo sector nodes (vigor, steady-guard, quick-step, arcane-reserve,
   // bonded-companions) sit in the sectors the dossiers assigned to them.
   // Directions (oeste/norte/noroeste/sul/leste/nordeste) live in the class
   // registry's startSector; the graph itself only encodes topology.
+  //
+  // The Errante starts at the CENTER: the schema forbids the root itself
+  // being a class start ('The root node cannot be a class start node'), so
+  // the center start is a dedicated node, start-errante, whose ONLY neighbor
+  // is the hub. Topologically it sits on the center: from start-errante the
+  // hub is one step away and every other start is exactly two steps away,
+  // making the Errante the start with the smallest distance to the whole
+  // tree — no sector of its own, every sector equally close.
   function createClassTree() {
     return createTree({
       rootId: 'hub',
@@ -431,6 +439,7 @@
         { id: 'start-espadachim', modifiers: {}, startFor: 'espadachim' },
         { id: 'start-andarilho', modifiers: {}, startFor: 'andarilho' },
         { id: 'start-necromante', modifiers: {}, startFor: 'necromante' },
+        { id: 'start-errante', modifiers: {}, startFor: 'errante' },
         { id: 'vigor', modifiers: { maxLife: 12, attributes: { strength: 2 } } },
         { id: 'steady-guard', modifiers: { armor: 8, flags: { cannotBeStunned: true } } },
         { id: 'quick-step', modifiers: { evasion: 10, attributes: { dexterity: 2 } } },
@@ -440,6 +449,7 @@
       connections: [
         ['hub', 'start-barbaro'], ['hub', 'start-feiticeira'], ['hub', 'start-paladino'],
         ['hub', 'start-espadachim'], ['hub', 'start-andarilho'], ['hub', 'start-necromante'],
+        ['hub', 'start-errante'],
         ['start-barbaro', 'vigor'], ['vigor', 'steady-guard'], ['steady-guard', 'start-paladino'],
         ['start-feiticeira', 'arcane-reserve'], ['arcane-reserve', 'bonded-companions'], ['bonded-companions', 'start-necromante'],
         ['start-andarilho', 'quick-step'], ['quick-step', 'start-espadachim']
