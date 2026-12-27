@@ -86,6 +86,25 @@ function itemSellPrice(item){if(!item)return 0;let def=null;try{def=(EQUIP&&item
 // save vale aqui igual ao destruir.
 function sellItem(itemId){const item=gear.find(g=>g.id===itemId);if(!item)throw new TypeError('Unknown item id: '+String(itemId));if(item.on)throw new TypeError('Item is equipped: '+String(itemId));if(gear.length<=10)throw new TypeError('Cannot sell: the save keeps at least 10 items in total');const price=itemSellPrice(item);releaseItemGems(item);removeGearItem(item);gold+=price;return price}
 window.valeShopAPI={sellItem,getSellPrice(itemId){const item=gear.find(g=>g.id===itemId);if(!item)throw new TypeError('Unknown item id: '+String(itemId));return itemSellPrice(item)}}
+// Comparação de itens (ponto 7 da Fase 6B, QoL estilo Torchlight): motor
+// puro de deltas + veredito para a interface desenhar as setas. Entram os
+// atributos EFETIVOS gravados no item (base + afixos já somados na geração)
+// e o socketCount; ficam de fora as gemas encaixadas (são removíveis, não
+// são do item) e a fileira legada da espada. O veredito usa uma pontuação
+// ponderada documentada (COMPARE_WEIGHTS): soma dos deltas × peso; sinal da
+// pontuação decide — positiva 'mais forte', negativa 'mais fraco', zero
+// 'equivalente'. Slot vazio: veredito 'novo', deltas = os atributos do
+// candidato. Anéis: compara contra o anel equipado MAIS FRACO (é o que um
+// jogador trocaria). Arma de duas mãos candidata: os deltas já descontam o
+// secundário que ela desativa (salvo aljava com arco). Candidato secundário
+// com 2H equipada: ele fica inativo — deltas são os dos itens, mas o
+// veredito considera contribuição 0 e sai com inactive:true.
+const COMPARE_ATTRS=Object.freeze(['dmg','hp','move','strength','dexterity','intelligence','armor','evasion','mana','energyShield','blockChance','fireRes','coldRes','lightningRes','chaosRes','socketCount']);
+const COMPARE_WEIGHTS=Object.freeze({dmg:3,hp:.5,move:20,strength:1,dexterity:1,intelligence:1,armor:.3,evasion:.3,mana:.2,energyShield:.5,blockChance:50,fireRes:30,coldRes:30,lightningRes:30,chaosRes:30,socketCount:2});
+function itemCompareScore(item){if(!item)return 0;let s=0;for(const k of COMPARE_ATTRS)s+=(item[k]||0)*COMPARE_WEIGHTS[k];return s}
+function compareItems(candidate,equipped){const deltas={};for(const k of COMPARE_ATTRS)deltas[k]=((candidate&&candidate[k])||0)-((equipped&&equipped[k])||0);if(!equipped)return Object.freeze({against:null,deltas:Object.freeze(deltas),score:itemCompareScore(candidate),verdict:'novo'});const score=itemCompareScore(candidate)-itemCompareScore(equipped);return Object.freeze({against:equipped.id||null,deltas:Object.freeze(deltas),score,verdict:score>0?'mais forte':score<0?'mais fraco':'equivalente'})}
+function compareItem(itemId){const candidate=gear.find(g=>g.id===itemId);if(!candidate)throw new TypeError('Unknown item id: '+String(itemId));let targetSlot=candidate.slot,equipped=null;const notes=[];if(candidate.slot==='ring'){const options=[['ring1',getEquipped('ring1')],['ring2',getEquipped('ring2')]].filter(([,it])=>it);if(!options.length)targetSlot='ring1';else{options.sort((a,b)=>itemCompareScore(a[1])-itemCompareScore(b[1]));targetSlot=options[0][0];equipped=options[0][1];notes.push('Anéis: comparação contra o anel equipado mais fraco ('+targetSlot+').')}}else equipped=getEquipped(targetSlot);let result=compareItems(candidate,equipped);const sword=getEquipped('sword'),offhand=getEquipped('offhand');if(candidate.slot==='sword'&&candidate.hands===2&&!candidate.on&&offhand&&!(candidate.baseClass==='arcos'&&offhand.requiresBow)){const deltas={...result.deltas};for(const k of COMPARE_ATTRS)deltas[k]-=(offhand[k]||0);const score=itemCompareScore(candidate)-itemCompareScore(equipped)-itemCompareScore(offhand);notes.push('Arma de duas mãos: equipar desativa o secundário ('+offhand.name+'); os deltas já descontam os atributos dele.');result=Object.freeze({...result,deltas:Object.freeze(deltas),score,verdict:score>0?'mais forte':score<0?'mais fraco':'equivalente'})}else if(candidate.slot==='offhand'&&sword&&sword.hands===2&&!(sword.baseClass==='arcos'&&candidate.requiresBow)){const effScore=-itemCompareScore(equipped);notes.push('Inativo: a arma de duas mãos equipada desativa o secundário (salvo aljava com arco); o veredito considera contribuição 0 deste item.');result=Object.freeze({...result,score:effScore,verdict:effScore<0?'mais fraco':'equivalente',inactive:true})}return Object.freeze({candidateId:candidate.id,targetSlot,...result,notes:Object.freeze(notes)})}
+window.valeCompareAPI={compare:compareItem,compareItems,itemScore:itemCompareScore}
 // Drops de gemas (Fase 6B): chefe SEMPRE derruba uma gema; monstro comum
 // tem GEM_DROP_CHANCE de chance. A gema cai direto na bolsa de gemas:
 // 30% ativa / 70% suporte, uniforme dentro do tipo.

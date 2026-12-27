@@ -281,6 +281,83 @@ test('bag UI sells the selected item and shows the price on the button', () => {
   assert.equal(exportSave(game).gold, 11);
 });
 
+test('compareItems (pure): per-attribute deltas and the three verdicts', () => {
+  const api = browser().window.valeCompareAPI;
+  const strong = api.compareItems({ id: 'a', dmg: 10, hp: 0 }, { id: 'b', dmg: 4, hp: 8 });
+  assert.equal(strong.deltas.dmg, 6);
+  assert.equal(strong.deltas.hp, -8);
+  assert.equal(strong.deltas.socketCount, 0);
+  assert.equal(strong.against, 'b');
+  assert.equal(strong.verdict, 'mais forte', 'score 30 vs 16');
+  assert.equal(api.compareItems({ id: 'a', dmg: 1 }, { id: 'b', dmg: 4, hp: 8 }).verdict, 'mais fraco');
+  const even = api.compareItems({ id: 'a', dmg: 4, hp: 8 }, { id: 'b', dmg: 4, hp: 8 });
+  assert.equal(even.verdict, 'equivalente');
+  assert.ok(Object.values(even.deltas).every(d => d === 0), 'identical items: every delta is zero');
+  const fresh = api.compareItems({ id: 'a', armor: 10, socketCount: 3 }, null);
+  assert.equal(fresh.verdict, 'novo', 'empty slot: everything is new, no comparison');
+  assert.equal(fresh.against, null);
+  assert.equal(fresh.deltas.armor, 10);
+  assert.equal(fresh.deltas.socketCount, 3);
+});
+
+test('compare(itemId): empty slot, ring targets the weakest equipped ring', () => {
+  const game = browser();
+  const s = exportSave(game);
+  craftBagItem(s, { id: 'craft-off', slot: 'offhand', slotKey: 'offhand', baseId: 'escudos-1', baseClass: 'escudos', armor: 10 });
+  craftBagItem(s, { id: 'craft-ring', slot: 'ring', slotKey: 'ring1', baseId: 'aneis-1', baseClass: 'aneis', dmg: 5 });
+  importSave(game, s);
+  const cmp = game.window.valeCompareAPI;
+  const off = cmp.compare('craft-off');
+  assert.equal(off.targetSlot, 'offhand');
+  assert.equal(off.verdict, 'novo', 'no offhand equipped at boot');
+  assert.equal(off.deltas.armor, 10);
+  // base-8 (ring1, +4 hp -> score 2) is weaker than base-9 (ring2, +1 dmg -> score 3)
+  const ring = cmp.compare('craft-ring');
+  assert.equal(ring.targetSlot, 'ring1');
+  assert.equal(ring.against, 'base-8');
+  assert.equal(ring.deltas.dmg, 5);
+  assert.equal(ring.verdict, 'mais forte');
+  assert.throws(() => cmp.compare('nope'), /Unknown item id/);
+});
+
+test('compare: a two-handed candidate folds the disabled offhand into deltas and verdict', () => {
+  const game = browser();
+  const s = exportSave(game);
+  const shield = { id: 'craft-shield', name: 'Escudo de Teste', effect: '', short: 'Escudo', on: true, dmg: 0, hp: 0, move: 0,
+    slot: 'offhand', slotKey: 'offhand', rarity: 'common', socketCount: 0, baseId: 'escudos-1', baseClass: 'escudos',
+    strength: 0, dexterity: 0, intelligence: 0, armor: 20, evasion: 0, mana: 0, energyShield: 0, blockChance: 0.25,
+    fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0 };
+  s.gear.push(shield); // equipped offhand: score 20*.3 + .25*50 = 18.5
+  craftBagItem(s, { id: 'craft-2h', slot: 'sword', slotKey: 'sword', baseId: 'espadas-2h-3', baseClass: 'espadas-2h', hands: 2, dmg: 12, socketCount: 3 });
+  importSave(game, s);
+  const r = game.window.valeCompareAPI.compare('craft-2h');
+  assert.equal(r.against, 'base-0');
+  assert.equal(r.deltas.dmg, 8, '12 - 4 of the current sword');
+  assert.equal(r.deltas.armor, -20, 'the shield armor is LOST: folded into the deltas');
+  assert.equal(r.deltas.blockChance, -0.25);
+  assert.equal(r.deltas.socketCount, -3, '3 - 6 of the Ciclone sword');
+  assert.equal(r.verdict, 'mais fraco', 'score 42 - 24 (sword) - 18.5 (offhand) = -0.5; without the fold it would read stronger');
+  assert.ok(r.notes.some(n => n.includes('duas mãos')));
+});
+
+test('compare: an offhand candidate is inactive while a two-handed weapon is equipped', () => {
+  const game = browser();
+  const s = exportSave(game);
+  s.gear.find(g => g.id === 'base-0').hands = 2; // the equipped sword becomes two-handed
+  const shield = { id: 'craft-shield', name: 'Escudo de Teste', effect: '', short: 'Escudo', on: true, dmg: 0, hp: 0, move: 0,
+    slot: 'offhand', slotKey: 'offhand', rarity: 'common', socketCount: 0, baseId: 'escudos-1', baseClass: 'escudos',
+    strength: 0, dexterity: 0, intelligence: 0, armor: 20, evasion: 0, mana: 0, energyShield: 0, blockChance: 0.25,
+    fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0 };
+  s.gear.push(shield);
+  craftBagItem(s, { id: 'craft-off2', slot: 'offhand', slotKey: 'offhand', baseId: 'escudos-2', baseClass: 'escudos', armor: 30 });
+  importSave(game, s);
+  const r = game.window.valeCompareAPI.compare('craft-off2');
+  assert.equal(r.inactive, true);
+  assert.equal(r.deltas.armor, 10, 'raw item deltas stay honest (+10 armor over the shield)');
+  assert.equal(r.verdict, 'mais fraco', 'but it contributes 0 while the 2H sword is equipped');
+  assert.ok(r.notes.some(n => n.includes('Inativo')));
+});
+
 test('without the new modules the game boots and saves exactly as before (fallback)', () => {
   const game = browser(null, { noGemItems: true, noSockets: true });
   assert.equal(game.window.valeGemAPI, null);
