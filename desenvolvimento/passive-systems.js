@@ -425,9 +425,10 @@
   // being a class start ('The root node cannot be a class start node'), so
   // the center start is a dedicated node, start-errante, whose ONLY neighbor
   // is the hub. Topologically it sits on the center: from start-errante the
-  // hub is one step away and every other start is exactly two steps away,
-  // making the Errante the start with the smallest distance to the whole
-  // tree — no sector of its own, every sector equally close.
+  // distances are perfectly layered — the hub at 1 step, every other start
+  // at exactly 2, every sector node at exactly 3 — a symmetry no sector
+  // start has (each of them sits closer to its own sector). No sector of
+  // its own, every sector equally close.
   function createClassTree() {
     return createTree({
       rootId: 'hub',
