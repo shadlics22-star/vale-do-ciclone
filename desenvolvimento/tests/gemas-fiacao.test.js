@@ -39,7 +39,7 @@ function browser(seed = null, options = {}) {
   const get = sel => { if(!elements.has(sel)) elements.set(sel,new Element(sel)); return elements.get(sel); };
   const store = new Map(); const initial=seed instanceof Map?seed:(seed?Object.entries(seed):[]); for(const [k,v] of initial)store.set(k,v);
   const localStorage={getItem:k=>store.has(k)?store.get(k):null,setItem:(k,v)=>{store.set(k,String(v))},removeItem:k=>store.delete(k)};
-  const gameMath=Object.create(Math); gameMath.random=()=>.99; // deterministic: never critical (0.99 >= 0.05)
+  const gameMath=Object.create(Math); gameMath.random=options.random||(()=>.99); // deterministic: never critical (0.99 >= 0.05)
   const timers=new Map();let timerId=0;const setTimeout=(fn)=>{const id=++timerId;timers.set(id,fn);return id};const clearTimeout=id=>timers.delete(id);
   const flushTimers=()=>{for(const [id,fn] of [...timers]){timers.delete(id);fn()}};
   class Scene { constructor(){} }
@@ -57,8 +57,8 @@ const exportSave = game => { game.get('#saveExport').click(); return JSON.parse(
 const importSave = (game, save) => { game.get('#saveJson').value = JSON.stringify(save); game.get('#saveImport').click(); };
 const MON = hp => ({ x: 165, y: 112, hp, max: 10000, speed: 0, damage: 0, hit: 999, phase: 0, tough: false, flash: 0 });
 
-function scenario(gemsArr, { swordOn = true, monsterHp = 10000, playerHp = 50, noGems = false } = {}) {
-  const game = browser(null,{saves:true, noGems });
+function scenario(gemsArr, { swordOn = true, monsterHp = 10000, playerHp = 50, noGems = false, random = null } = {}) {
+  const game = browser(null,{saves:true, noGems, ...(random ? { random } : {}) });
   const s = exportSave(game);
   s.gems = gemsArr.slice(); s.hp = playerHp; s.respawn = 0; s.attackTimer = 5; s.manualTimer = 0;
   s.world.player = { x: 165, y: 112 };
@@ -104,21 +104,25 @@ test('stats() equivalence: without the sword every gem effect stays gated off', 
 test('swing() equivalence: hits and per-hit factor from the old hardcoded formula', () => {
   for (const g2 of [false, true]) for (const g3 of [false, true]) {
     const g = [false, false, g2, g3, false];
-    const game = scenario(g);
+    const game = scenario(g, { random: () => .9 }); // Fase 3: 0.9 acerta (chance 0.925 contra evasao 23 do vale) sem critar; 0.99 erraria sempre (teto 0.95)
     const dmg = Number(game.get('#damage').textContent);
     game.window.valePhaserHooks.pointer();
     const after = exportSave(game);
-    // OLD formula: total = round(rolled.total * (gems[3] ? 0.65 : 1) * (gems[3] ? 2 : 1))
-    // — swing() rounds once, after multiplying by the hit count.
+    // OLD formula: total = rolled.total * (gems[3] ? 0.65 : 1) * (gems[3] ? 2 : 1)
+    // — the gem wiring (per-hit factor x hit count) is what this test pins.
     // rolled.total == stats dmg here (fixed random => no critical, no charges/curses).
-    const expected = 10000 - Math.round(dmg * (g3 ? .65 : 1) * (g3 ? 2 : 1));
+    // Fase 3 adjustment: the swing now lands through applyHitToMonster, so the
+    // monster's armor (vale, tough=false -> 10) mitigates the SAME input by the
+    // engine formula value * (1 - armor/(armor + 10*value)); no rounding anymore.
+    const input = dmg * (g3 ? .65 : 1) * (g3 ? 2 : 1);
+    const expected = 10000 - input * (1 - 10 / (10 + 10 * input));
     assert.equal(after.world.monsters[0].hp, expected, 'gems[2]=' + g2 + ' gems[3]=' + g3);
   }
 });
 
 test('worldOnKill() equivalence: heal +3 only with gems[4], capped behavior unchanged', () => {
   for (const heal of [false, true]) {
-    const game = scenario([false, false, false, false, heal], { monsterHp: 1 });
+    const game = scenario([false, false, false, false, heal], { monsterHp: 1, random: () => .9 }); // Fase 3: o swing precisa acertar (0.9 < 0.925) para o abate acontecer
     game.window.valePhaserHooks.pointer();
     for (let t = 0; t < 3; t++) game.window.valePhaserHooks.update(.05); // let simulate() filter the dead monster
     const after = exportSave(game);

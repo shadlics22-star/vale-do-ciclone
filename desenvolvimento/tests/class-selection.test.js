@@ -98,15 +98,23 @@ test('fresh boot opens the selection screen with the seven catalog cards', () =>
   assert.equal(cards.length, 7);
   assert.deepEqual(cards.map(c => c.dataset.classId), ['barbaro', 'feiticeira', 'paladino', 'espadachim', 'andarilho', 'necromante', 'errante']);
   assert.ok(cards[0].innerHTML.includes('Bárbaro'));
-  assert.ok(cards[0].innerHTML.includes('Força bruta do Vale'), 'flavor comes from the catalog title');
-  assert.ok(cards[0].innerHTML.includes('<b>16</b>'), 'FOR 16 rendered from baseAttributes');
-  assert.equal(game.get('#classConfirm').textContent, 'Começar como Bárbaro', 'first catalog class is preselected');
+  // [paisagem] No layout aprovado a frase e os atributos vivem no painel de
+  // leitura (#classDetail), nao mais dentro do cartao da lista; e o botao de
+  // confirmacao mantem o rotulo do desenho ("Comecar jornada") em vez de
+  // repetir o nome da classe, que ja esta no painel.
+  assert.ok(game.get('#classDetail').innerHTML.includes('Força bruta do Vale'), 'flavor comes from the catalog title');
+  assert.ok(game.get('#classDetail').innerHTML.includes('<b>16</b>'), 'FOR 16 rendered from baseAttributes');
+  assert.ok(game.get('#classDetail').innerHTML.includes('Bárbaro'), 'first catalog class is preselected in the detail panel');
+  assert.equal(game.get('#classConfirm').textContent, 'Começar jornada');
 });
 
 test('choosing the Feiticeira card and confirming starts the game with her attributes', () => {
   const game = browser();
   game.get('#classCards').children[1].click();
-  assert.equal(game.get('#classConfirm').textContent, 'Começar como Feiticeira');
+  // [paisagem] A classe escolhida aparece no painel de leitura; o botao de
+  // confirmacao mantem o rotulo fixo aprovado ("Comecar jornada").
+  assert.ok(game.get('#classDetail').innerHTML.includes('Feiticeira'), 'detail panel shows the chosen class');
+  assert.equal(game.get('#classConfirm').textContent, 'Começar jornada');
   game.get('#classConfirm').click();
   assert.equal(game.window.valeCharacterAPI.getCharacterClassId(), 'feiticeira');
   assert.equal(game.get('#classSelect').hidden, true, 'screen closes after confirmation');

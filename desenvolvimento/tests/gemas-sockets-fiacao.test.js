@@ -147,7 +147,7 @@ function scenario(game, monsters, extra = {}) {
 }
 
 test('item drops are generated with a full socket layout and registered in the API', () => {
-  const game = scenario(browser(null,{saves:true}), [MON(35)]); // 35 HP = exactly one legacy swing (27 x 0.65 x 2)
+  const game = scenario(browser(null,{saves:true, random:()=>.9}), [MON(34)]); // Fase 3: 0.9 acerta (chance 0.925; 0.99 erraria sempre) e a armadura do monstro (10) reduz o swing legado de 35.1 para ~34.1 — 34 HP morre num swing, como os 35 morriam no legado
   game.window.valePhaserHooks.pointer(); // first kill always drops an item
   game.window.valePhaserHooks.update(0.016); // one tick filters the corpse so the save stays valid
   const save = exportSave(game);
@@ -158,22 +158,22 @@ test('item drops are generated with a full socket layout and registered in the A
   assert.deepEqual(drop.socketedGems, Array(drop.socketCount).fill(null));
   assert.deepEqual(drop.socketGroups.flat().slice().sort((a, b) => a - b), Array.from({ length: drop.socketCount }, (_, i) => i));
   assert.equal(game.window.valeGemAPI.getItemSockets(drop.id).socketCount, drop.socketCount, 'drop is registered in valeGemAPI');
-  assert.deepEqual(save.gemState.gems, [], 'no gem dropped on a 0.99 roll (6% chance missed)');
+  assert.deepEqual(save.gemState.gems, [], 'no gem dropped on a 0.9 roll (6% chance missed)');
 });
 
 test('boss kills always drop a gem into the gem bag', () => {
-  const game = browser(null,{saves:true});
+  const game = browser(null,{saves:true, random:()=>.9}); // Fase 3: 0.9 acerta o chefe (chance 0.913); 0.99 erraria sempre (teto 0.95)
   const s = exportSave(game);
   s.hp = 100; s.respawn = 0; s.attackTimer = 5; s.manualTimer = 0;
   s.world.player = { x: 165, y: 112 };
-  s.world.monsters = [{ ...MON(35), boss: true }];
+  s.world.monsters = [{ ...MON(32), boss: true }]; // Fase 3: a armadura do chefe (25) reduz o swing de 35.1 para ~32.8 — 32 HP morre num swing
   s.world.bossSpawned = true;
   importSave(game, s);
   game.window.valePhaserHooks.pointer();
   game.window.valePhaserHooks.update(0.016);
   const save = exportSave(game);
   assert.equal(save.gemState.gems.length, 1, 'exactly one gem from the boss');
-  assert.equal(save.gemState.gems[0].defId, 'brasa-da-cratera', 'deterministic roll: 0.99 -> support #7');
+  assert.equal(save.gemState.gems[0].defId, 'brasa-da-cratera', 'deterministic roll: 0.9 -> support #7');
   assert.deepEqual(save.gemState.inventory, [save.gemState.gems[0].uid], 'the gem waits in the gem bag');
   assert.equal(game.window.valeGemAPI.getGemInventory().length, 1);
 });
@@ -189,7 +189,7 @@ test('normal kills drop gems at the documented chance (roll forced to 0)', () =>
 });
 
 test('destroying an item returns its socketed gems to the gem bag — gems are never deleted', () => {
-  const game = browser(null,{saves:true});
+  const game = browser(null,{saves:true, random:()=>.9}); // Fase 3: 0.9 acerta (chance 0.925); 0.99 erraria sempre
   const s = exportSave(game);
   const sword = s.gear.find(g => g.id === 'base-0');
   sword.socketColors = ['red', 'red', 'red', 'red', 'red', 'red'];
@@ -197,7 +197,7 @@ test('destroying an item returns its socketed gems to the gem bag — gems are n
   sword.socketedGems = ['gem-1', null, null, null, null, null];
   s.gemState = { gems: [{ uid: 'gem-1', defId: 'ciclone', level: 1, xp: 0, quality: 0 }], inventory: [], nextGemSeq: 2 };
   s.world.player = { x: 165, y: 112 };
-  s.world.monsters = [MON(19)]; // the socketed bare Ciclone (19 damage) is what swings now
+  s.world.monsters = [MON(18)]; // the socketed bare Ciclone (19 damage) is what swings now; Fase 3: a armadura (10) reduz o golpe para ~18.05, entao 18 HP morre num swing
   importSave(game, s);
   assert.deepEqual(game.window.valeGemAPI.getGemInventory(), [], 'gem starts socketed, not in the bag');
 
@@ -388,11 +388,11 @@ test('a socketed active takes over the skill: bare Ciclone resolves at base, uns
 });
 
 test('socketed Ciclone + the five legacy supports in one group equals the legacy row, pays multiplied mana and heals on kill', () => {
-  const game = socketedSwordSave(browser(null,{saves:true}), {
+  const game = socketedSwordSave(browser(null,{saves:true, random:()=>.9}), { // Fase 3: 0.9 acerta (chance 0.925); 0.99 erraria sempre
     colors: ['red', 'blue', 'green', 'red', 'green', 'red'],
     socketed: ['gem-1', 'gem-2', 'gem-3', 'gem-4', 'gem-5', 'gem-6'],
     gemsState: { gems: [gemInst('gem-1', 'ciclone'), gemInst('gem-2', 'area-ampliada'), gemInst('gem-3', 'ritmo-acelerado'), gemInst('gem-4', 'dano-ampliado'), gemInst('gem-5', 'golpe-duplo'), gemInst('gem-6', 'cura-por-abate')], inventory: [], nextGemSeq: 7 },
-    hp: 50, monsters: [MON(35)]
+    hp: 50, monsters: [MON(34)] // Fase 3: armadura 10 reduz o swing de 35.1 para ~34.1 — 34 HP morre num swing
   });
   assert.equal(String(game.get('#damage').textContent), '27');
   assert.equal(game.get('#area').textContent, '1,25×');
@@ -421,10 +421,10 @@ test('the socketed skill is mana-gated: not enough mana, no swing', () => {
 });
 
 test('socketed gems gain 10% of character xp from kills and level up in the loop', () => {
-  const leveled = socketedSwordSave(browser(null,{saves:true}), {
+  const leveled = socketedSwordSave(browser(null,{saves:true, random:()=>.9}), { // Fase 3: 0.9 acerta (chance 0.925); 0.99 erraria sempre
     socketed: ['gem-1', null, null, null, null, null],
     gemsState: { gems: [gemInst('gem-1', 'ciclone', { xp: 79 })], inventory: [], nextGemSeq: 2 },
-    monsters: [MON(19)] // bare Ciclone swing = 19 damage, dies at exactly 0
+    monsters: [MON(18)] // bare Ciclone swing = 19 damage; Fase 3: a armadura (10) reduz para ~18.05 — 18 HP morre num swing
   });
   leveled.window.valePhaserHooks.pointer();
   const gem = leveled.window.valeGemAPI.getItemSockets('base-0').sockets[0].gem;
@@ -432,10 +432,10 @@ test('socketed gems gain 10% of character xp from kills and level up in the loop
   assert.equal(gem.xp, 0);
   assert.equal(exportSave(leveled).gemState.gems[0].level, 2, 'the level-up is persisted');
 
-  const fresh = socketedSwordSave(browser(null,{saves:true}), {
+  const fresh = socketedSwordSave(browser(null,{saves:true, random:()=>.9}), {
     socketed: ['gem-1', null, null, null, null, null],
     gemsState: { gems: [gemInst('gem-1', 'ciclone')], inventory: [], nextGemSeq: 2 },
-    monsters: [MON(19)]
+    monsters: [MON(18)]
   });
   fresh.window.valePhaserHooks.pointer();
   const gem2 = fresh.window.valeGemAPI.getItemSockets('base-0').sockets[0].gem;
@@ -444,12 +444,12 @@ test('socketed gems gain 10% of character xp from kills and level up in the loop
 });
 
 test('legacy save in the full build: identical numbers and free swings (transition rule)', () => {
-  const game = browser(null,{saves:true});
+  const game = browser(null,{saves:true, random:()=>.9}); // Fase 3: 0.9 acerta (chance 0.925); 0.99 erraria sempre
   const s = exportSave(game);
   delete s.gemState;
   for (const g of s.gear) { delete g.socketColors; delete g.socketGroups; delete g.socketedGems; }
   s.hp = 50; s.respawn = 0; s.attackTimer = 5; s.manualTimer = 0;
-  s.world.player = { x: 165, y: 112 }; s.world.monsters = [MON(35)];
+  s.world.player = { x: 165, y: 112 }; s.world.monsters = [MON(34)]; // Fase 3: armadura 10 reduz o swing legado de 35.1 para ~34.1 — 34 HP morre num swing
   importSave(game, s);
   assert.equal(String(game.get('#damage').textContent), '27');
   game.window.valePhaserHooks.pointer();

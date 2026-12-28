@@ -58,6 +58,17 @@ const importSave = (game, save) => { game.get('#saveJson').value = JSON.stringif
 // exactly the handler the screen's Alocar/Remover buttons call. The helper
 // keeps the old call shape so the scenarios below read unchanged.
 const passiveButton = (game, nodeId) => ({ click: () => game.window.valeTreeUI.toggleNode(nodeId) });
+// Etapa 3 Parte A: the first step out of a class start is a real dataset
+// neighbour of that start (the old sector nodes live only in the demo tree).
+const firstStep = startId => {
+  const tree = passives.createClassTree();
+  const out = [];
+  for (const [a, b] of tree.connections) {
+    if (a === startId) out.push(b);
+    if (b === startId) out.push(a);
+  }
+  return out.sort().find(id => id !== 'hub');
+};
 
 test('legacy game offers the demo tree anchored on origin, with no class in the passive state', () => {
   const game = browser(null,{saves:true});
@@ -96,19 +107,21 @@ test('allocation in the grid walks from the class start and refuses foreign bran
   s.passiveTree = { version: 2, classId: 'barbaro', allocatedIds: ['start-barbaro'], unspentPoints: 2, totalPoints: 2 };
   importSave(game, s);
   assert.match(game.get('#saveStatus').textContent, /Save validado e importado/);
-  passiveButton(game, 'vigor').click();
+  const step = firstStep('start-barbaro');
+  const foreign = firstStep('start-feiticeira');
+  passiveButton(game, step).click();
   assert.equal(game.get('#passiveStatus').textContent, 'Árvore atualizada');
   let state = game.window.valePassiveAPI.getPassiveState();
-  assert.deepEqual(state.allocatedIds, ['start-barbaro', 'vigor']);
+  assert.deepEqual(state.allocatedIds, ['start-barbaro', step].sort());
   assert.equal(state.unspentPoints, 1);
-  passiveButton(game, 'arcane-reserve').click();
+  passiveButton(game, foreign).click();
   assert.equal(game.get('#passiveStatus').textContent, 'O nó precisa estar conectado à rede alocada',
     'a node reachable only from the Feiticeira start is refused for a Bárbaro');
-  assert.deepEqual(game.window.valePassiveAPI.getPassiveState().allocatedIds, ['start-barbaro', 'vigor']);
+  assert.deepEqual(game.window.valePassiveAPI.getPassiveState().allocatedIds, ['start-barbaro', step].sort());
   passiveButton(game, 'start-barbaro').click();
   assert.equal(game.get('#passiveStatus').textContent, 'O nó inicial da classe não pode ser removido');
   const out = exportSave(game);
-  assert.deepEqual(out.passiveTree.allocatedIds, ['start-barbaro', 'vigor']);
+  assert.deepEqual(out.passiveTree.allocatedIds, ['start-barbaro', step].sort());
   assert.equal(out.progression.points, 1, 'game points stay in sync with the passive state');
 });
 
@@ -119,14 +132,15 @@ test('class allocations survive a full reload through the stored save', () => {
   s.progression.points = 1;
   s.passiveTree = { version: 2, classId: 'necromante', allocatedIds: ['start-necromante'], unspentPoints: 1, totalPoints: 1 };
   importSave(game, s);
-  passiveButton(game, 'bonded-companions').click();
+  const step = firstStep('start-necromante');
+  passiveButton(game, step).click();
   game.flushTimers();
   const stored = JSON.parse(game.store.get('valeCicloneSave'));
-  assert.deepEqual(stored.passiveTree.allocatedIds, ['bonded-companions', 'start-necromante']);
+  assert.deepEqual(stored.passiveTree.allocatedIds, ['start-necromante', step].sort());
   const reloaded = browser({ valeCicloneSave: JSON.stringify(stored) },{saves:true});
   assert.equal(reloaded.window.valeCharacterAPI.getCharacterClassId(), 'necromante');
   assert.equal(reloaded.window.valePassiveAPI.getPassiveTree().rootId, 'hub');
-  assert.deepEqual(reloaded.window.valePassiveAPI.getPassiveState().allocatedIds, ['bonded-companions', 'start-necromante']);
+  assert.deepEqual(reloaded.window.valePassiveAPI.getPassiveState().allocatedIds, ['start-necromante', step].sort());
 });
 
 test('a class save carrying a legacy demo passive block is converted with points refunded', () => {

@@ -80,39 +80,33 @@ test('the catalog now lists seven classes, the original six untouched and in ord
   assert.equal(new Set(list.map(d => d.startSector)).size, 7, 'seven distinct sectors');
 });
 
-test('errante anchors on the center: start-errante touches only the hub and is closest to the whole tree', () => {
+test('errante anchors on the center: start-errante sits at the geometric center of the skeleton', () => {
   const tree = passives.createClassTree();
   assert.equal(passives.getClassStart(tree, 'errante'), 'start-errante');
-  assert.deepEqual(neighborsOf(tree, 'start-errante'), ['hub'],
-    'the center start has exactly one neighbor: the hub itself');
+  // Etapa 3 Parte A supersession (DEVLOG): on the real PoE skeleton the
+  // center start is the Scion position — it no longer touches ONLY the
+  // hub; like every start it also opens into the tree. The center is now
+  // a GEOMETRIC property of the dataset: start-errante's position radius
+  // is ~7.6 while every sector start sits ~3,200 out, and every other
+  // start is still exactly two steps away, through the hub.
+  const data = passives.getClassTreeData();
+  const pos = new Map(data.nodes.map(n => [n.id, n]));
+  assert.ok(Math.hypot(pos.get('start-errante').x, pos.get('start-errante').y) < 100,
+    'start-errante sits at the geometric center of the tree');
+  const neighbours = neighborsOf(tree, 'start-errante');
+  assert.ok(neighbours.includes('hub'), 'the center start still touches the hub');
+  assert.ok(neighbours.length > 1, 'the center start also opens into the tree');
   const fromErrante = distancesFrom(tree, 'start-errante');
   assert.equal(fromErrante.size, tree.nodes.length, 'the whole tree is reachable from the center');
   assert.equal(fromErrante.get('hub'), 1);
   for (const def of classes.listClasses()) {
     if (def.id === 'errante') continue;
     assert.equal(fromErrante.get(def.startNodeId), 2, def.id + ' start is exactly two steps from the center');
+    assert.ok(Math.hypot(pos.get(def.startNodeId).x, pos.get(def.startNodeId).y) > 3000,
+      def.id + ' start sits on the outer ring, unlike the center start');
     assert.ok(neighborsOf(tree, def.startNodeId).length > 1,
-      def.id + ' start also touches its sector, unlike the center start');
+      def.id + ' start also touches its region');
   }
-  // The center property, precisely: from start-errante the distance depends
-  // only on the KIND of node — the hub at 1, every start at 2, every sector
-  // node at 3 — a perfectly layered, symmetric profile. Every sector start
-  // breaks that symmetry (its own sector node is closer than foreign ones).
-  // Etapa B grew the shared tree to PoE scale (1,200+ nodes); the sector
-  // nodes this symmetry is about are still the original five, now pinned by
-  // id instead of by exclusion (documented in the DEVLOG).
-  const sectorIds = ['vigor', 'steady-guard', 'quick-step', 'arcane-reserve', 'bonded-companions'];
-  assert.equal(sectorIds.length, 5);
-  for (const id of sectorIds) assert.equal(fromErrante.get(id), 3, id + ' is three steps from the center');
-  for (const def of classes.listClasses()) {
-    if (def.id === 'errante') continue;
-    const dist = distancesFrom(tree, def.startNodeId);
-    const sectorDistances = new Set(sectorIds.map(id => dist.get(id)));
-    assert.ok(sectorDistances.size > 1, def.id + ' sees sector nodes at uneven distances (not the center)');
-    assert.ok(neighborsOf(tree, def.startNodeId).length > 1, def.id + ' start has a sector frontier');
-  }
-  assert.deepEqual(neighborsOf(tree, 'start-errante'), ['hub'],
-    'start-errante is the only start whose entire frontier is the center itself');
 });
 
 test('errante state keeps the single-free-node accounting and its start cannot be removed', () => {
