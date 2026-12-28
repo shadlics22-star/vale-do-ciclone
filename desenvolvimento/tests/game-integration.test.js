@@ -312,13 +312,15 @@ test('demonstration tree allocates connected nodes, rejects disconnected nodes, 
   const initial=browser();initial.get('#saveExport').click();const save=JSON.parse(initial.get('#saveJson').value);
   save.progression.points=2;save.passiveTree={version:1,allocatedIds:['origin'],unspentPoints:2,totalPoints:2};
   initial.get('#saveJson').value=JSON.stringify(save);initial.get('#saveImport').click();
-  const buttons=()=>initial.get('#passiveTree').children;
-  const node=(id)=>buttons().find(b=>b.dataset.passiveNode===id);
-  assert.ok(node('vigor').textContent.includes('Vigor'),'nodes have human-readable labels, not undefined IDs');
+  // [interface/arvore-passiva] The button grid is gone: clicks go through
+  // the tree screen's hook (valeTreeUI.toggleNode), the same handler the
+  // screen's Alocar/Remover buttons call.
+  const node=(id)=>({click:()=>initial.window.valeTreeUI.toggleNode(id)});
+  assert.ok(initial.window.valeTreeUI.displayName('vigor').includes('Vigor'),'nodes have human-readable labels, not undefined IDs');
   const hpmax=()=>Number(initial.get('#hptext').textContent.split('/')[1].replace(/[^0-9]/g,''));
   const baseline=hpmax();
   node('bonded-companions').click();
-  assert.match(initial.get('#passiveStatus').textContent,/connect/i);
+  assert.match(initial.get('#passiveStatus').textContent,/conectado/i);
   assert.equal(hpmax(),baseline,'rejected allocation does not change effects');
   node('vigor').click();
   assert.equal(hpmax(),baseline+12,'allocated life modifier changes real player max life');
@@ -326,7 +328,7 @@ test('demonstration tree allocates connected nodes, rejects disconnected nodes, 
   node('arcane-reserve').click();
   assert.equal(Number(initial.get('#manaText').textContent.split('/')[1].trim()),58,'mana modifier changes live combat resource maximum');
   node('vigor').click();
-  assert.match(initial.get('#passiveStatus').textContent,/connect/i,'a node supporting an allocated child cannot be removed');
+  assert.match(initial.get('#passiveStatus').textContent,/desconect/i,'a node supporting an allocated child cannot be removed');
   assert.equal(hpmax(),baseline+12);
   node('arcane-reserve').click();node('vigor').click();
   assert.equal(hpmax(),baseline,'valid respec removes the real modifier');
@@ -382,7 +384,7 @@ test('legacy rank purchase is blocked; new-node purchase and save/reload spend o
   assert.equal(before.progression.points,1);assert.equal(before.passiveTree.unspentPoints,1);
   assert.doesNotMatch(inline,/function\s+buyNode\s*\(/,'retired legacy purchase function is not callable');assert.doesNotMatch(inline,/['"]#node(?:Power|Vitality|Haste)['"]\)\.onclick/,'no absent legacy controls have handlers');
   const afterAttempt=JSON.parse(game.store.get('valeCicloneSave'));assert.equal(afterAttempt.progression.points,1);assert.equal(afterAttempt.passiveTree.unspentPoints,1);
-  const node=game.get('#passiveTree').children.find(b=>b.dataset.passiveNode==='vigor');assert.ok(node);node.click();game.flushTimers();
+  assert.ok(game.window.valeTreeUI,'tree screen hook is exposed');game.window.valeTreeUI.toggleNode('vigor');game.flushTimers();
   const bought=JSON.parse(game.store.get('valeCicloneSave'));assert.equal(bought.progression.points,0);assert.equal(bought.passiveTree.unspentPoints,0);assert.ok(bought.passiveTree.allocatedIds.includes('vigor'));
   const reload=browser(game.store,{strictDom:true});reload.get('#saveExport').click();const saved=JSON.parse(reload.get('#saveJson').value);
   assert.equal(saved.progression.nodes.power,1,'legacy rank/buff survives unchanged');assert.equal(saved.progression.points,0);assert.equal(saved.passiveTree.unspentPoints,0);assert.ok(saved.passiveTree.allocatedIds.includes('vigor'));
