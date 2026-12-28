@@ -41,7 +41,7 @@ function browser(seed = null, options = {}) {
   class Scene { constructor(){} }
   const Phaser={Scene,CANVAS:'CANVAS',Scale:{NONE:'NONE'},Game:class{constructor(){}}};
   const document={querySelector:get,querySelectorAll:()=>[],createElement:()=>new Element('created'),getElementById:get};
-  const window={ValeCombatSystems:combat,ValeSummonSystems:summons,ValeAuraSystems:auras,ValePassiveSystems:passives,ValeEquipmentBases:bases,ValeGemSystems:gemModule,addEventListener(){}};
+  const window={SAVE_ENABLED:!!options.saves,ValeCombatSystems:combat,ValeSummonSystems:summons,ValeAuraSystems:auras,ValePassiveSystems:passives,ValeEquipmentBases:bases,ValeGemSystems:gemModule,addEventListener(){}};
   if(!options.noGemItems) window.ValeGemItems=gemItems;
   if(!options.noSockets) window.ValeSocketSystems=socketSystems;
   const ctx={window,document,localStorage,Phaser,Math:gameMath,Map,Set,Array,Object,Number,String,JSON,Date,console,
@@ -64,7 +64,7 @@ test('gem-items.js and socket-systems.js are loaded by the page in dependency or
 });
 
 test('fresh boot: valeGemAPI runs over the real gear and the save persists layouts + gemState (still v3)', () => {
-  const game = browser();
+  const game = browser(null,{saves:true});
   const api = game.window.valeGemAPI;
   assert.ok(api, 'valeGemAPI published');
   for (const m of ['socketGem', 'unsocketGem', 'getItemSockets', 'getGemInventory', 'resolveItem', 'grantCharacterXp']) {
@@ -92,26 +92,26 @@ test('fresh boot: valeGemAPI runs over the real gear and the save persists layou
 });
 
 test('legacy save without layouts or gemState loads, gains layouts once, and they are idempotent', () => {
-  const first = browser();
+  const first = browser(null,{saves:true});
   const withLayouts = exportSave(first);
   const legacy = JSON.parse(JSON.stringify(withLayouts));
   delete legacy.gemState;
   for (const g of legacy.gear) { delete g.socketColors; delete g.socketGroups; delete g.socketedGems; }
 
-  const second = browser();
+  const second = browser(null,{saves:true});
   importSave(second, legacy);
   assert.doesNotMatch(second.get('#saveStatus').textContent, /recusada/i, 'legacy save accepted');
   const reloaded = exportSave(second);
   assert.ok(reloaded.gemState, 'gemState written after legacy load');
   for (const g of reloaded.gear) assert.ok(Array.isArray(g.socketColors), g.id + ' gained a layout');
 
-  const third = browser();
+  const third = browser(null,{saves:true});
   importSave(third, reloaded);
   assert.deepEqual(layoutsOf(exportSave(third)), layoutsOf(reloaded), 'persisted layouts survive a reload byte-for-byte (no re-roll)');
 });
 
 test('corrupt gem wiring in a save is rejected and the current game is untouched', () => {
-  const game = browser();
+  const game = browser(null,{saves:true});
   const good = exportSave(game);
   const sword = good.gear.find(g => g.id === 'base-0');
   sword.socketColors = ['red', 'red', 'red', 'red', 'red', 'red'];
@@ -147,7 +147,7 @@ function scenario(game, monsters, extra = {}) {
 }
 
 test('item drops are generated with a full socket layout and registered in the API', () => {
-  const game = scenario(browser(), [MON(35)]); // 35 HP = exactly one legacy swing (27 x 0.65 x 2)
+  const game = scenario(browser(null,{saves:true}), [MON(35)]); // 35 HP = exactly one legacy swing (27 x 0.65 x 2)
   game.window.valePhaserHooks.pointer(); // first kill always drops an item
   game.window.valePhaserHooks.update(0.016); // one tick filters the corpse so the save stays valid
   const save = exportSave(game);
@@ -162,7 +162,7 @@ test('item drops are generated with a full socket layout and registered in the A
 });
 
 test('boss kills always drop a gem into the gem bag', () => {
-  const game = browser();
+  const game = browser(null,{saves:true});
   const s = exportSave(game);
   s.hp = 100; s.respawn = 0; s.attackTimer = 5; s.manualTimer = 0;
   s.world.player = { x: 165, y: 112 };
@@ -179,7 +179,7 @@ test('boss kills always drop a gem into the gem bag', () => {
 });
 
 test('normal kills drop gems at the documented chance (roll forced to 0)', () => {
-  const game = scenario(browser(null, { random: () => 0 }), [MON(35)]);
+  const game = scenario(browser(null,{saves:true, random: () => 0 }), [MON(35)]);
   game.window.valePhaserHooks.pointer();
   game.window.valePhaserHooks.update(0.016);
   const save = exportSave(game);
@@ -189,7 +189,7 @@ test('normal kills drop gems at the documented chance (roll forced to 0)', () =>
 });
 
 test('destroying an item returns its socketed gems to the gem bag — gems are never deleted', () => {
-  const game = browser();
+  const game = browser(null,{saves:true});
   const s = exportSave(game);
   const sword = s.gear.find(g => g.id === 'base-0');
   sword.socketColors = ['red', 'red', 'red', 'red', 'red', 'red'];
@@ -225,7 +225,7 @@ function craftBagItem(save, overrides = {}) {
 }
 
 test('sell price formula: item level (base minLevel) x rarity x sockets, pinned values', () => {
-  const game = browser();
+  const game = browser(null,{saves:true});
   const s = exportSave(game);
   craftBagItem(s, { id: 'craft-weak', rarity: 'common', baseId: 'elmos-1', socketCount: 1 });
   craftBagItem(s, { id: 'craft-mid', rarity: 'rare', baseId: 'espadas-1h-2', socketCount: 4, slot: 'sword', slotKey: 'sword', baseClass: 'espadas-1h' });
@@ -241,7 +241,7 @@ test('sell price formula: item level (base minLevel) x rarity x sockets, pinned 
 });
 
 test('selling a bag item credits gold, removes the item and returns its socketed gems first', () => {
-  const game = browser();
+  const game = browser(null,{saves:true});
   const s = exportSave(game);
   craftBagItem(s, { id: 'craft-gem', rarity: 'rare', baseId: 'elmos-2', socketCount: 2,
     socketColors: ['red', 'red'], socketGroups: [[0, 1]], socketedGems: ['gem-9', null] });
@@ -259,7 +259,7 @@ test('selling a bag item credits gold, removes the item and returns its socketed
 });
 
 test('selling respects the 10-item floor of the save format', () => {
-  const game = browser();
+  const game = browser(null,{saves:true});
   const s = exportSave(game);
   const ring = s.gear.find(g => g.id === 'base-9');
   ring.on = false; s.inventory = ['base-9']; s.selectedBagId = 'base-9';
@@ -268,7 +268,7 @@ test('selling respects the 10-item floor of the save format', () => {
 });
 
 test('bag UI sells the selected item and shows the price on the button', () => {
-  const game = browser();
+  const game = browser(null,{saves:true});
   const s = exportSave(game);
   craftBagItem(s, { id: 'craft-ui', rarity: 'common', baseId: 'elmos-1', socketCount: 1 });
   importSave(game, s);
@@ -301,7 +301,7 @@ test('compareItems (pure): per-attribute deltas and the three verdicts', () => {
 });
 
 test('compare(itemId): empty slot, ring targets the weakest equipped ring', () => {
-  const game = browser();
+  const game = browser(null,{saves:true});
   const s = exportSave(game);
   craftBagItem(s, { id: 'craft-off', slot: 'offhand', slotKey: 'offhand', baseId: 'escudos-1', baseClass: 'escudos', armor: 10 });
   craftBagItem(s, { id: 'craft-ring', slot: 'ring', slotKey: 'ring1', baseId: 'aneis-1', baseClass: 'aneis', dmg: 5 });
@@ -321,7 +321,7 @@ test('compare(itemId): empty slot, ring targets the weakest equipped ring', () =
 });
 
 test('compare: a two-handed candidate folds the disabled offhand into deltas and verdict', () => {
-  const game = browser();
+  const game = browser(null,{saves:true});
   const s = exportSave(game);
   const shield = { id: 'craft-shield', name: 'Escudo de Teste', effect: '', short: 'Escudo', on: true, dmg: 0, hp: 0, move: 0,
     slot: 'offhand', slotKey: 'offhand', rarity: 'common', socketCount: 0, baseId: 'escudos-1', baseClass: 'escudos',
@@ -341,7 +341,7 @@ test('compare: a two-handed candidate folds the disabled offhand into deltas and
 });
 
 test('compare: an offhand candidate is inactive while a two-handed weapon is equipped', () => {
-  const game = browser();
+  const game = browser(null,{saves:true});
   const s = exportSave(game);
   s.gear.find(g => g.id === 'base-0').hands = 2; // the equipped sword becomes two-handed
   const shield = { id: 'craft-shield', name: 'Escudo de Teste', effect: '', short: 'Escudo', on: true, dmg: 0, hp: 0, move: 0,
@@ -372,7 +372,7 @@ function socketedSwordSave(game, { colors = ALL_RED6, groups = [[0, 1, 2, 3, 4, 
 const gemInst = (uid, defId, extra = {}) => ({ uid, defId, level: 1, xp: 0, quality: 0, ...extra });
 
 test('a socketed active takes over the skill: bare Ciclone resolves at base, unsocketing restores the legacy row', () => {
-  const game = socketedSwordSave(browser(), {
+  const game = socketedSwordSave(browser(null,{saves:true}), {
     socketed: ['gem-1', null, null, null, null, null],
     gemsState: { gems: [gemInst('gem-1', 'ciclone')], inventory: [], nextGemSeq: 2 }
   });
@@ -388,7 +388,7 @@ test('a socketed active takes over the skill: bare Ciclone resolves at base, uns
 });
 
 test('socketed Ciclone + the five legacy supports in one group equals the legacy row, pays multiplied mana and heals on kill', () => {
-  const game = socketedSwordSave(browser(), {
+  const game = socketedSwordSave(browser(null,{saves:true}), {
     colors: ['red', 'blue', 'green', 'red', 'green', 'red'],
     socketed: ['gem-1', 'gem-2', 'gem-3', 'gem-4', 'gem-5', 'gem-6'],
     gemsState: { gems: [gemInst('gem-1', 'ciclone'), gemInst('gem-2', 'area-ampliada'), gemInst('gem-3', 'ritmo-acelerado'), gemInst('gem-4', 'dano-ampliado'), gemInst('gem-5', 'golpe-duplo'), gemInst('gem-6', 'cura-por-abate')], inventory: [], nextGemSeq: 7 },
@@ -406,7 +406,7 @@ test('socketed Ciclone + the five legacy supports in one group equals the legacy
 });
 
 test('the socketed skill is mana-gated: not enough mana, no swing', () => {
-  const game = socketedSwordSave(browser(), {
+  const game = socketedSwordSave(browser(null,{saves:true}), {
     colors: ['red', 'blue', 'green', 'red', 'green', 'red'],
     socketed: ['gem-1', 'gem-2', 'gem-3', 'gem-4', 'gem-5', 'gem-6'],
     gemsState: { gems: [gemInst('gem-1', 'ciclone'), gemInst('gem-2', 'area-ampliada'), gemInst('gem-3', 'ritmo-acelerado'), gemInst('gem-4', 'dano-ampliado'), gemInst('gem-5', 'golpe-duplo'), gemInst('gem-6', 'cura-por-abate')], inventory: [], nextGemSeq: 7 },
@@ -421,7 +421,7 @@ test('the socketed skill is mana-gated: not enough mana, no swing', () => {
 });
 
 test('socketed gems gain 10% of character xp from kills and level up in the loop', () => {
-  const leveled = socketedSwordSave(browser(), {
+  const leveled = socketedSwordSave(browser(null,{saves:true}), {
     socketed: ['gem-1', null, null, null, null, null],
     gemsState: { gems: [gemInst('gem-1', 'ciclone', { xp: 79 })], inventory: [], nextGemSeq: 2 },
     monsters: [MON(19)] // bare Ciclone swing = 19 damage, dies at exactly 0
@@ -432,7 +432,7 @@ test('socketed gems gain 10% of character xp from kills and level up in the loop
   assert.equal(gem.xp, 0);
   assert.equal(exportSave(leveled).gemState.gems[0].level, 2, 'the level-up is persisted');
 
-  const fresh = socketedSwordSave(browser(), {
+  const fresh = socketedSwordSave(browser(null,{saves:true}), {
     socketed: ['gem-1', null, null, null, null, null],
     gemsState: { gems: [gemInst('gem-1', 'ciclone')], inventory: [], nextGemSeq: 2 },
     monsters: [MON(19)]
@@ -444,7 +444,7 @@ test('socketed gems gain 10% of character xp from kills and level up in the loop
 });
 
 test('legacy save in the full build: identical numbers and free swings (transition rule)', () => {
-  const game = browser();
+  const game = browser(null,{saves:true});
   const s = exportSave(game);
   delete s.gemState;
   for (const g of s.gear) { delete g.socketColors; delete g.socketGroups; delete g.socketedGems; }
@@ -460,7 +460,7 @@ test('legacy save in the full build: identical numbers and free swings (transiti
 });
 
 test('without the new modules the game boots and saves exactly as before (fallback)', () => {
-  const game = browser(null, { noGemItems: true, noSockets: true });
+  const game = browser(null,{saves:true, noGemItems: true, noSockets: true });
   assert.equal(game.window.valeGemAPI, null);
   const save = exportSave(game);
   assert.equal(save.version, 3);

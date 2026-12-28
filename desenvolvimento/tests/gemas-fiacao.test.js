@@ -45,7 +45,7 @@ function browser(seed = null, options = {}) {
   class Scene { constructor(){} }
   const Phaser={Scene,CANVAS:'CANVAS',Scale:{NONE:'NONE'},Game:class{constructor(){}}};
   const document={querySelector:get,querySelectorAll:()=>[],createElement:()=>new Element('created'),getElementById:get};
-  const window={ValeCombatSystems:combat,ValeSummonSystems:summons,ValeAuraSystems:auras,ValePassiveSystems:passives,ValeEquipmentBases:bases,addEventListener(){}};
+  const window={SAVE_ENABLED:!!options.saves,ValeCombatSystems:combat,ValeSummonSystems:summons,ValeAuraSystems:auras,ValePassiveSystems:passives,ValeEquipmentBases:bases,addEventListener(){}};
   if(!options.noGems) window.ValeGemSystems=gemModule;
   const ctx={window,document,localStorage,Phaser,Math:gameMath,Map,Set,Array,Object,Number,String,JSON,Date,console,
     setTimeout,clearTimeout,navigator:{clipboard:{writeText:async()=>{}}}};
@@ -58,7 +58,7 @@ const importSave = (game, save) => { game.get('#saveJson').value = JSON.stringif
 const MON = hp => ({ x: 165, y: 112, hp, max: 10000, speed: 0, damage: 0, hit: 999, phase: 0, tough: false, flash: 0 });
 
 function scenario(gemsArr, { swordOn = true, monsterHp = 10000, playerHp = 50, noGems = false } = {}) {
-  const game = browser(null, { noGems });
+  const game = browser(null,{saves:true, noGems });
   const s = exportSave(game);
   s.gems = gemsArr.slice(); s.hp = playerHp; s.respawn = 0; s.attackTimer = 5; s.manualTimer = 0;
   s.world.player = { x: 165, y: 112 };

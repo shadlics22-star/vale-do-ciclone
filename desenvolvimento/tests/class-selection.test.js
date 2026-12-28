@@ -38,7 +38,7 @@ function browser(seed = null, options = {}) {
   class Scene { constructor(){} }
   const Phaser={Scene,CANVAS:'CANVAS',Scale:{NONE:'NONE'},Game:class{constructor(){}}};
   const document={querySelector:get,querySelectorAll:()=>[],createElement:()=>new Element('created'),getElementById:get};
-  const window={ValeCombatSystems:combat,ValeSummonSystems:summons,ValeAuraSystems:auras,ValePassiveSystems:passives,ValeEquipmentBases:bases,addEventListener(){}};
+  const window={SAVE_ENABLED:!!options.saves,ValeCombatSystems:combat,ValeSummonSystems:summons,ValeAuraSystems:auras,ValePassiveSystems:passives,ValeEquipmentBases:bases,addEventListener(){}};
   if(!options.noClasses) window.ValeCharacterClasses=classes;
   const ctx={window,document,localStorage,Phaser,Math:gameMath,Map,Set,Array,Object,Number,String,JSON,Date,console,
     setTimeout,clearTimeout,navigator:{clipboard:{writeText:async()=>{}}}};
@@ -130,11 +130,11 @@ test('dismissing the screen keeps the legacy no-class game untouched', () => {
 });
 
 test('consultation from a running game shows the current class and never forces a change', () => {
-  const first = browser();
+  const first = browser(null,{saves:true});
   first.window.valeCharacterAPI.newGameWithClass('paladino');
   first.get('#saveExport').click();
   const saved = first.get('#saveJson').value;
-  const game = browser({ valeCicloneSave: saved });
+  const game = browser({ valeCicloneSave: saved },{saves:true});
   assert.equal(game.window.valeCharacterAPI.getCharacterClassId(), 'paladino');
   assert.equal(game.get('#classSelect').hidden, true, 'a restored game does not open the screen');
   game.get('#classView').click();

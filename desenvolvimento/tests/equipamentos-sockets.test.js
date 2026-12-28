@@ -34,7 +34,7 @@ function browser(seed = null, options = {}) {
   class Scene { constructor(){} }
   const Phaser={Scene,CANVAS:'CANVAS',Scale:{NONE:'NONE'},Game:class{constructor(){}}};
   const document={querySelector:get,querySelectorAll:()=>[],createElement:()=>new Element('created'),getElementById:get};
-  const window={ValeCombatSystems:options.noCombat?null:combat,ValeSummonSystems:options.noSummons?null:summons,ValeAuraSystems:options.noAuras?null:auras,ValePassiveSystems:passives,addEventListener(){}};
+  const window={SAVE_ENABLED:!!options.saves,ValeCombatSystems:options.noCombat?null:combat,ValeSummonSystems:options.noSummons?null:summons,ValeAuraSystems:options.noAuras?null:auras,ValePassiveSystems:passives,addEventListener(){}};
   const ctx={window,document,localStorage,Phaser,Math:gameMath,Map,Set,Array,Object,Number,String,JSON,Date,console,
     setTimeout,clearTimeout,navigator:{clipboard:{writeText:async()=>{}}}};
   vm.runInNewContext(inline,ctx,{filename:'index.html:inline'});
@@ -57,7 +57,7 @@ function exportSave(game) {
 // target sample size is reached (bounded by maxIterations) instead of
 // assuming a fixed number of kills per round.
 function collectDrops(targetDrops, maxIterations = 200) {
-  const game = browser();
+  const game = browser(null,{saves:true});
   const seen = new Map();
   const collect = () => {
     const s = exportSave(game);
@@ -80,7 +80,7 @@ function collectDrops(targetDrops, maxIterations = 200) {
 }
 
 test('base items carry fixed socketCount values inside their type ranges', () => {
-  const save = exportSave(browser());
+  const save = exportSave(browser(null,{saves:true}));
   const byId = new Map(save.gear.map(g => [g.id, g]));
   assert.equal(byId.get('base-0').socketCount, 6, 'the Ciclone sword keeps its 6 connected spaces');
   assert.equal(byId.get('base-2').socketCount, 4, 'armor inside 1-6');
@@ -113,7 +113,7 @@ test('socketCount survives a save -> load round trip unchanged', () => {
   const { game, drops } = collectDrops(8, 60);
   assert.ok(drops.length > 0, 'sample has drops to round-trip');
   const before = exportSave(game);
-  const loaded = browser({ valeCicloneSave: JSON.stringify(before) });
+  const loaded = browser({ valeCicloneSave: JSON.stringify(before) },{saves:true});
   const after = exportSave(loaded);
   assert.deepEqual(after.gear, before.gear, 'gear (including socketCount) is identical after reload');
 });
@@ -123,10 +123,10 @@ test('extended attributes of an item survive the live save -> load path', () => 
   // restored dmg/hp/move. That restore lives in the SHADOWED first loadGame
   // definition; the live path (second loadGame -> applySave) spreads the full
   // item. This test pins the live behavior: extended attributes persist.
-  const save = exportSave(browser());
+  const save = exportSave(browser(null,{saves:true}));
   const sword = save.gear.find(g => g.id === 'base-0');
   sword.strength = 7; sword.armor = 33; sword.fireRes = .5; sword.blockChance = .1;
-  const loaded = browser({ valeCicloneSave: JSON.stringify(save) });
+  const loaded = browser({ valeCicloneSave: JSON.stringify(save) },{saves:true});
   const after = exportSave(loaded);
   const item = after.gear.find(g => g.id === 'base-0');
   assert.equal(item.strength, 7);
@@ -136,9 +136,9 @@ test('extended attributes of an item survive the live save -> load path', () => 
 });
 
 test('legacy save without socketCount loads with deterministic defaults and stays valid', () => {
-  const save = exportSave(browser());
+  const save = exportSave(browser(null,{saves:true}));
   for (const g of save.gear) delete g.socketCount;
-  const loaded = browser({ valeCicloneSave: JSON.stringify(save) });
+  const loaded = browser({ valeCicloneSave: JSON.stringify(save) },{saves:true});
   const after = exportSave(loaded);
   assert.equal(after.version, 3, 'save still exports as v3');
   assert.equal(after.gear.find(g => g.id === 'base-0').socketCount, 6, 'Ciclone sword default is its 6 spaces');

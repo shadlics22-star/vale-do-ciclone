@@ -37,7 +37,7 @@ function browser(seed = null, options = {}) {
   class Scene { constructor(){} }
   const Phaser={Scene,CANVAS:'CANVAS',Scale:{NONE:'NONE'},Game:class{constructor(){}}};
   const document={querySelector:get,querySelectorAll:()=>[],createElement:()=>new Element('created'),getElementById:get};
-  const window={ValeCombatSystems:combat,ValeSummonSystems:summons,ValeAuraSystems:auras,ValePassiveSystems:passives,ValeEquipmentBases:bases,addEventListener(){}};
+  const window={SAVE_ENABLED:!!options.saves,ValeCombatSystems:combat,ValeSummonSystems:summons,ValeAuraSystems:auras,ValePassiveSystems:passives,ValeEquipmentBases:bases,addEventListener(){}};
   const ctx={window,document,localStorage,Phaser,Math:gameMath,Map,Set,Array,Object,Number,String,JSON,Date,console,
     setTimeout,clearTimeout,navigator:{clipboard:{writeText:async()=>{}}}};
   vm.runInNewContext(inline,ctx,{filename:'index.html:inline'});
@@ -54,12 +54,12 @@ function importSave(game, save) {
   game.get('#saveImport').click();
 }
 
-function freshSave() { return exportSave(browser()); }
+function freshSave() { return exportSave(browser(null,{saves:true})); }
 
 // Same kill-pipeline driver as the sockets suite: seeded monsters at the
 // player's feet with 0.1 HP, manual swings collect the drops.
 function collectDrops(targetDrops, maxIterations = 800) {
-  const game = browser();
+  const game = browser(null,{saves:true});
   const seen = new Map();
   const collect = () => {
     const s = exportSave(game);
@@ -123,7 +123,7 @@ test('equipping a two-hand weapon disables the offhand in stats; one-hand reacti
   // One-hand (the starting Ciclone sword) + shield: shield counts.
   const saveA = freshSave();
   saveA.gear.push(SHIELD());
-  const gameA = browser();
+  const gameA = browser(null,{saves:true});
   importSave(gameA, saveA);
   assert.match(defenseSummary(gameA), /Armadura 10/, 'shield armor counts with a one-hand weapon');
   assert.match(defenseSummary(gameA), /Bloqueio 7%/, 'shield block counts');
@@ -134,7 +134,7 @@ test('equipping a two-hand weapon disables the offhand in stats; one-hand reacti
   unequipInSave(saveB, 'base-0');
   saveB.gear.push(SHIELD());
   saveB.gear.push(crafted({ id:'test-2h', name:'Espadão do Vale', short:'Espadão Vale', slot:'sword', slotKey:'sword', dmg:9, baseId:'espadas-2h-1', baseClass:'espadas-2h', hands:2 }));
-  const gameB = browser();
+  const gameB = browser(null,{saves:true});
   importSave(gameB, saveB);
   assert.match(defenseSummary(gameB), /Armadura 0/, 'shield armor no longer counts with a two-hand weapon');
   assert.match(defenseSummary(gameB), /Bloqueio 0%/, 'shield block no longer counts');
@@ -158,12 +158,12 @@ test('quiver only counts with a bow equipped, and bow + quiver works', () => {
   const quiver = () => crafted({ id:'test-quiver', name:'Aljava do Caçador', short:'Aljava Caç.', slot:'offhand', slotKey:'offhand', dmg:5, baseId:'aljavas-2', baseClass:'aljavas', hands:'offhand', requiresBow:true });
   const bow = () => crafted({ id:'test-bow', name:'Arco do Caçador do Vale', short:'Arco Caçador', slot:'sword', slotKey:'sword', dmg:8, baseId:'arcos-2', baseClass:'arcos', hands:2 });
 
-  const plainDamage = playerDamage(browser());
+  const plainDamage = playerDamage(browser(null,{saves:true}));
 
   // Quiver + sword (not a bow): quiver damage must not count.
   const saveQ = freshSave();
   saveQ.gear.push(quiver());
-  const gameQ = browser();
+  const gameQ = browser(null,{saves:true});
   importSave(gameQ, saveQ);
   assert.equal(playerDamage(gameQ), plainDamage, 'quiver damage does not count without a bow');
 
@@ -172,7 +172,7 @@ test('quiver only counts with a bow equipped, and bow + quiver works', () => {
   const saveBowOnly = freshSave();
   unequipInSave(saveBowOnly, 'base-0');
   saveBowOnly.gear.push(bow());
-  const gameBow = browser();
+  const gameBow = browser(null,{saves:true});
   importSave(gameBow, saveBowOnly);
   const bowOnlyDamage = playerDamage(gameBow);
 
@@ -180,7 +180,7 @@ test('quiver only counts with a bow equipped, and bow + quiver works', () => {
   unequipInSave(saveBowQuiver, 'base-0');
   saveBowQuiver.gear.push(bow());
   saveBowQuiver.gear.push(quiver());
-  const gameBQ = browser();
+  const gameBQ = browser(null,{saves:true});
   importSave(gameBQ, saveBowQuiver);
   assert.ok(playerDamage(gameBQ) > bowOnlyDamage, 'quiver damage counts once a bow is equipped');
   assert.ok(!offhandButton(gameBQ).textContent.includes('inativo'), 'bow + quiver: offhand not flagged inactive');
@@ -191,7 +191,7 @@ test('save round trip preserves baseId, hands, baseClass and requiresBow', () =>
   assert.ok(drops.length > 0, 'sample has drops');
   assert.ok(drops.some(d => d.baseId), 'sample drops carry baseId');
   const before = exportSave(game);
-  const loaded = browser({ valeCicloneSave: JSON.stringify(before) });
+  const loaded = browser({ valeCicloneSave: JSON.stringify(before) },{saves:true});
   const after = exportSave(loaded);
   assert.deepEqual(after.gear, before.gear, 'gear identical after reload, new fields included');
   const sample = after.gear.find(g => g.id.startsWith('drop-'));
@@ -203,7 +203,7 @@ test('legacy save without the new fields loads valid with defaults derived from 
   const { game } = collectDrops(6, 120);
   const save = exportSave(game);
   for (const g of save.gear) { delete g.baseId; delete g.baseClass; delete g.hands; delete g.requiresBow; }
-  const loaded = browser({ valeCicloneSave: JSON.stringify(save) });
+  const loaded = browser({ valeCicloneSave: JSON.stringify(save) },{saves:true});
   const after = exportSave(loaded);
   assert.equal(after.version, 3, 'still a v3 save');
   assert.equal(after.gear.length, save.gear.length, 'all items survived the legacy load');

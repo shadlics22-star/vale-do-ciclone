@@ -32,7 +32,7 @@ function browser(seed = null, options = {}) {
   class Scene { constructor(){} }
   const Phaser={Scene,CANVAS:'CANVAS',Scale:{NONE:'NONE'},Game:class{constructor(){}}};
   const document={querySelector:get,querySelectorAll:()=>[],createElement:()=>new Element('created'),getElementById:get};
-  const window={ValeCombatSystems:options.noCombat?null:combat,ValeSummonSystems:options.noSummons?null:summons,ValeAuraSystems:options.noAuras?null:auras,ValePassiveSystems:passives,addEventListener(){}};
+  const window={SAVE_ENABLED:!!options.saves,ValeCombatSystems:options.noCombat?null:combat,ValeSummonSystems:options.noSummons?null:summons,ValeAuraSystems:options.noAuras?null:auras,ValePassiveSystems:passives,addEventListener(){}};
   const ctx={window,document,localStorage,Phaser,Math:gameMath,Map,Set,Array,Object,Number,String,JSON,Date,console,
     setTimeout,clearTimeout,navigator:{clipboard:{writeText:async()=>{}}}};
   vm.runInNewContext(inline,ctx,{filename:'index.html:inline'});
@@ -45,14 +45,14 @@ test('combat module is loaded before the game and the fallback is defined',()=>{
 });
 
 function makeV1(){
-  const first=browser();first.get('#saveExport').click();const modern=JSON.parse(first.get('#saveJson').value);
+  const first=browser(null,{saves:true});first.get('#saveExport').click();const modern=JSON.parse(first.get('#saveJson').value);
   const legacy={...modern,version:1};delete legacy.combat;delete legacy.passiveTree;
   for(const item of legacy.gear)for(const k of ['strength','dexterity','intelligence','armor','evasion','mana','energyShield','blockChance','fireRes','coldRes','lightningRes','chaosRes'])delete item[k];
   return {modern,legacy,raw:JSON.stringify(legacy)};
 }
 
 test('v1 load backs up exact bytes before v3 autosave and migrates without losing legacy data',()=>{
-  const {legacy,raw}=makeV1(),loaded=browser({valeCicloneSave:raw});
+  const {legacy,raw}=makeV1(),loaded=browser({valeCicloneSave:raw},{saves:true});
   const backup=loaded.store.get('valeCicloneSave.v1Backup');
   assert.equal(backup,raw,'backup is byte-for-byte original before timer fires');
   assert.match(loaded.get('#saveStatus').textContent,/backup exato/);
@@ -68,7 +68,7 @@ test('v1 load backs up exact bytes before v3 autosave and migrates without losin
 });
 
 test('arcane attack spends mana, HUD updates, and v2 save reload preserves it',()=>{
-  const first=browser();
+  const first=browser(null,{saves:true});
   assert.equal(first.get('#arcaneButton').disabled,false);
   first.get('#arcaneButton').click();
   assert.match(first.get('#manaText').textContent,/38 \/ 50/);
@@ -76,7 +76,7 @@ test('arcane attack spends mana, HUD updates, and v2 save reload preserves it',(
   const saved=first.get('#saveJson').value;
   first.get('#saveJson').value=saved;
   first.get('#saveImport').click();
-  const second=browser({valeCicloneSave:first.store.get('valeCicloneSave')});
+  const second=browser({valeCicloneSave:first.store.get('valeCicloneSave')},{saves:true});
   second.get('#saveExport').click();
   assert.equal(JSON.parse(second.get('#saveJson').value).combat.mana,38);
 });
@@ -91,7 +91,7 @@ test('mobile viewport and combat HUD remain responsive',()=>{
 });
 
 test('quota/storage failure keeps v1 intact, blocks autosave, and permits session play',()=>{
-  const {raw}=makeV1(),loaded=browser({valeCicloneSave:raw},{failSet:new Set(['valeCicloneSave.v1Backup'])});
+  const {raw}=makeV1(),loaded=browser({valeCicloneSave:raw},{saves:true,failSet:new Set(['valeCicloneSave.v1Backup'])});
   assert.equal(loaded.store.get('valeCicloneSave'),raw);
   assert.equal(loaded.store.has('valeCicloneSave.v1Backup'),false);
   assert.match(loaded.get('#saveStatus').textContent,/só nesta sessão.*backup exato.*autosave v3 bloqueado/);
@@ -104,21 +104,21 @@ test('quota/storage failure keeps v1 intact, blocks autosave, and permits sessio
 });
 
 test('a backup write that cannot be read back exactly blocks migration autosave',()=>{
-  const {raw}=makeV1(),loaded=browser({valeCicloneSave:raw},{corruptSet:new Set(['valeCicloneSave.v1Backup'])});
+  const {raw}=makeV1(),loaded=browser({valeCicloneSave:raw},{saves:true,corruptSet:new Set(['valeCicloneSave.v1Backup'])});
   assert.notEqual(loaded.store.get('valeCicloneSave.v1Backup'),raw);
   assert.match(loaded.get('#saveStatus').textContent,/autosave v3 bloqueado/);
   loaded.flushTimers();assert.equal(loaded.store.get('valeCicloneSave'),raw);
 });
 
 test('matching preexisting backup is reused; future writes never replace it',()=>{
-  const {raw}=makeV1(),loaded=browser({valeCicloneSave:raw,'valeCicloneSave.v1Backup':raw});
+  const {raw}=makeV1(),loaded=browser({valeCicloneSave:raw,'valeCicloneSave.v1Backup':raw},{saves:true});
   assert.match(loaded.get('#saveStatus').textContent,/backup exato/);
   loaded.flushTimers();assert.equal(JSON.parse(loaded.store.get('valeCicloneSave')).version,3);
   assert.equal(loaded.store.get('valeCicloneSave.v1Backup'),raw);
 });
 
 test('different preexisting backup is never overwritten and v1 remains untouched',()=>{
-  const {raw}=makeV1(),prior='existing-backup-must-survive',loaded=browser({valeCicloneSave:raw,'valeCicloneSave.v1Backup':prior});
+  const {raw}=makeV1(),prior='existing-backup-must-survive',loaded=browser({valeCicloneSave:raw,'valeCicloneSave.v1Backup':prior},{saves:true});
   assert.match(loaded.get('#saveStatus').textContent,/autosave v3 bloqueado/);
   assert.equal(loaded.get('#arcaneButton').disabled,false);
   loaded.flushTimers();assert.equal(loaded.store.get('valeCicloneSave'),raw);
@@ -127,14 +127,14 @@ test('different preexisting backup is never overwritten and v1 remains untouched
 
 test('corrupted v1 is preserved and rejected without creating or overwriting backup',()=>{
   const corrupt='{"version":1,"level":';
-  const loaded=browser({valeCicloneSave:corrupt,'valeCicloneSave.v1Backup':'older-backup'});
+  const loaded=browser({valeCicloneSave:corrupt,'valeCicloneSave.v1Backup':'older-backup'},{saves:true});
   assert.match(loaded.get('#saveStatus').textContent,/Não foi possível ler o save/);
   loaded.flushTimers();assert.equal(loaded.store.get('valeCicloneSave'),corrupt);
   assert.equal(loaded.store.get('valeCicloneSave.v1Backup'),'older-backup');
 });
 
 test('structurally invalid save is retained and never backed up as a valid v1 migration',()=>{
-  const invalid=JSON.stringify({version:1,level:1}),loaded=browser({valeCicloneSave:invalid});
+  const invalid=JSON.stringify({version:1,level:1}),loaded=browser({valeCicloneSave:invalid},{saves:true});
   assert.match(loaded.get('#saveStatus').textContent,/inválido\/incompatível preservado/);
   loaded.flushTimers();assert.equal(loaded.store.get('valeCicloneSave'),invalid);
   assert.equal(loaded.store.has('valeCicloneSave.v1Backup'),false);
@@ -150,7 +150,7 @@ test('summon/aura modules load before game and controls expose all requested abi
 });
 
 test('aura reservation and spell costs use spendable mana; missing dependency fails closed without breaking save',()=>{
-  const game=browser();
+  const game=browser(null,{saves:true});
   game.get('#auraToggle').click();
   assert.match(game.get('#auraToggle').textContent,/Desativar aura/);
   assert.match(game.get('#manaText').textContent,/47 \/ 50/,'activation spends the declared 3 mana');
@@ -160,7 +160,7 @@ test('aura reservation and spell costs use spendable mana; missing dependency fa
   assert.equal(saved.version,3); assert.deepEqual(Object.keys(saved).sort(),['version','level','xp','hp','gold','kills','respawn','attackTimer','manualTimer','gems','combat','passiveTree','gear','inventory','selectedSlot','selectedBagId','nextItemId','bagPage','progression','world'].sort());
   assert.ok(saved.world.monsters.every(m=>!('runtimeId' in m)),'runtime target IDs are not persisted');
   for(const options of [{noSummons:true},{noAuras:true},{noCombat:true}]){
-    const broken=browser(null,options);
+    const broken=browser(null,{...options,saves:true});
     assert.equal(broken.get('#summonMinion').disabled,true);
     assert.match(broken.get('#abilityWarning').textContent,/indisponíveis/);
     broken.get('#saveExport').click(); assert.equal(JSON.parse(broken.get('#saveJson').value).version,3);
@@ -187,7 +187,7 @@ test('curse application, summon tick damage through world kill pipeline, and ent
 
 
 test('placed trap damages a live world monster, grants kill/drop and charges, then charge attack spends a charge',()=>{
-  const game=browser(); game.get('#saveExport').click(); const save=JSON.parse(game.get('#saveJson').value);
+  const game=browser(null,{saves:true}); game.get('#saveExport').click(); const save=JSON.parse(game.get('#saveJson').value);
   // Scenario determinism (assertions below are unchanged):
   // - Monster 1 is a 1000 HP tank seeded on the player's tile, next to the trap victim. The charge
   //   burst always picks the nearest living monster, so it now always wounds the tank and never
@@ -216,7 +216,7 @@ test('placed trap damages a live world monster, grants kill/drop and charges, th
 
 
 test('four summon types charge mana, attack through combat adapter, and traps/mines are discarded after triggering',()=>{
-  const game=browser();
+  const game=browser(null,{saves:true});
   game.get('#saveExport').click();const save=JSON.parse(game.get('#saveJson').value);
   save.world.player={x:165,y:112};
   save.world.monsters=save.world.monsters.map((m,i)=>i===0?{...m,x:165,y:112,hp:10000,max:10000}:{...m,x:310,y:200,hp:10000,max:10000});
@@ -234,7 +234,7 @@ test('four summon types charge mana, attack through combat adapter, and traps/mi
 
 
 test('aura modifiers and curse change real combat damage; v3 reload resets transient abilities without changing schema',()=>{
-  const game=browser(null,{random:()=>.99});
+  const game=browser(null,{saves:true,random:()=>.99});
   game.get('#saveExport').click();const save=JSON.parse(game.get('#saveJson').value);
   save.attackTimer=5;save.world.player={x:165,y:112};
   save.world.monsters=save.world.monsters.map((m,i)=>i===0?{...m,x:165,y:112,hp:10000,max:10000,hit:1.5}:{...m,x:310,y:200,hp:10000,max:10000});
@@ -250,7 +250,7 @@ test('aura modifiers and curse change real combat damage; v3 reload resets trans
   game.get('#hit').click();game.get('#saveExport').click();const second=JSON.parse(game.get('#saveJson').value);
   assert.ok(firstTarget-second.world.monsters[0].hp>beforeDamage,'curse increases actual damage received by selected target');
   assert.equal(second.version,3);assert.equal(second.gear.length,save.gear.length);assert.equal(second.inventory.length,save.inventory.length);
-  const reloaded=browser({valeCicloneSave:JSON.stringify(second)});
+  const reloaded=browser({valeCicloneSave:JSON.stringify(second)},{saves:true});
   assert.match(reloaded.get('#abilityState').textContent,/aura inativa/);
   assert.match(reloaded.get('#abilityState').textContent,/minion 0 \/ totem 0 \/ trap 0 \/ mine 0/);
   assert.match(reloaded.get('#abilityState').textContent,/cargas P\/F\/R 0\/0\/0/);
@@ -261,12 +261,12 @@ test('aura modifiers and curse change real combat damage; v3 reload resets trans
 
 
 test('earned charges modify real player damage through combat API',()=>{
-  const setup=browser(null,{random:()=>.99});setup.get('#saveExport').click();const template=JSON.parse(setup.get('#saveJson').value);
+  const setup=browser(null,{saves:true,random:()=>.99});setup.get('#saveExport').click();const template=JSON.parse(setup.get('#saveJson').value);
   template.attackTimer=5;template.world.player={x:165,y:112};
   template.world.monsters=template.world.monsters.map((m,i)=>i===0?{...m,x:165,y:112,hp:10000,max:10000}:{...m,x:310,y:200,hp:10000,max:10000});
-  const plain=browser(null,{random:()=>.99});plain.get('#saveJson').value=JSON.stringify(template);plain.get('#saveImport').click();
+  const plain=browser(null,{saves:true,random:()=>.99});plain.get('#saveJson').value=JSON.stringify(template);plain.get('#saveImport').click();
   plain.get('#hit').click();plain.get('#saveExport').click();const plainDamage=10000-JSON.parse(plain.get('#saveJson').value).world.monsters[0].hp;
-  const charged=browser(null,{random:()=>.99});const seeded={...template,world:{...template.world,monsters:template.world.monsters.map((m,i)=>i===0?{...m,hp:.1,max:10000}:{...m,x:165,y:112})}};
+  const charged=browser(null,{saves:true,random:()=>.99});const seeded={...template,world:{...template.world,monsters:template.world.monsters.map((m,i)=>i===0?{...m,hp:.1,max:10000}:{...m,x:165,y:112})}};
   charged.get('#saveJson').value=JSON.stringify(seeded);charged.get('#saveImport').click();charged.get('#placeTrap').click();charged.window.valePhaserHooks.update(.05);
   assert.match(charged.get('#abilityState').textContent,/cargas P\/F\/R 1\/1\/1/,'the ordinary world kill grants combat charges');
   charged.get('#saveExport').click();const afterTrap=JSON.parse(charged.get('#saveJson').value);const target=afterTrap.world.monsters.find(m=>m.hp>0&&m.x===165&&m.y===112);assert.ok(target,'a live target remains in melee range');const targetBefore=target.hp;
@@ -275,7 +275,7 @@ test('earned charges modify real player damage through combat API',()=>{
 });
 
 test('same-session v2 import clears transient aura, summons, curse, and charges while preserving persistent inventory',()=>{
-  const game=browser(null,{random:()=>.99});game.get('#saveExport').click();const save=JSON.parse(game.get('#saveJson').value);
+  const game=browser(null,{saves:true,random:()=>.99});game.get('#saveExport').click();const save=JSON.parse(game.get('#saveJson').value);
   save.world.player={x:165,y:112};save.world.monsters=save.world.monsters.map((m,i)=>i===0?{...m,x:165,y:112,hp:.1,max:10000}:{...m,x:310,y:200,hp:10000,max:10000});
   game.get('#saveJson').value=JSON.stringify(save);game.get('#saveImport').click();game.get('#auraToggle').click();game.get('#summonMinion').click();game.get('#curseButton').click();game.get('#placeTrap').click();game.window.valePhaserHooks.update(.05);
   assert.match(game.get('#abilityState').textContent,/aura ativa/);assert.match(game.get('#abilityState').textContent,/cargas P\/F\/R 1\/1\/1/);
@@ -287,7 +287,7 @@ test('same-session v2 import clears transient aura, summons, curse, and charges 
 
 test('curse reduces damage dealt by the cursed monster',()=>{
   const incomingDamage=cursed=>{
-    const game=browser(null,{random:()=>.99});game.get('#saveExport').click();const save=JSON.parse(game.get('#saveJson').value);
+    const game=browser(null,{saves:true,random:()=>.99});game.get('#saveExport').click();const save=JSON.parse(game.get('#saveJson').value);
     save.attackTimer=5;save.world.player={x:165,y:112};save.world.monsters=save.world.monsters.map((m,i)=>i===0?{...m,x:165,y:112,hp:10000,max:10000,damage:10,hit:.01}:{...m,x:310,y:200,hp:10000,max:10000,hit:5});
     game.get('#saveJson').value=JSON.stringify(save);game.get('#saveImport').click();if(cursed)game.get('#curseButton').click();
     const total=()=>parseInt(game.get('#hptext').textContent,10)+parseInt(game.get('#shieldText').textContent,10);const before=total();game.window.valePhaserHooks.update(.05);return before-total();
@@ -298,18 +298,18 @@ test('curse reduces damage dealt by the cursed monster',()=>{
 
 
 test('v2 local migration backs up exact bytes and preserves combat bonuses and inventory',()=>{
-  const first=browser();first.get('#saveExport').click();const save=JSON.parse(first.get('#saveJson').value);
+  const first=browser(null,{saves:true});first.get('#saveExport').click();const save=JSON.parse(first.get('#saveJson').value);
   const attrs={strength:3,dexterity:4,intelligence:5,armor:6,evasion:7,mana:8,energyShield:9,blockChance:0.1,fireRes:0.11,coldRes:0.12,lightningRes:0.13,chaosRes:0.14};
   Object.assign(save.gear[0],attrs);save.version=2;delete save.passiveTree;const raw=JSON.stringify(save);
-  const reloaded=browser({valeCicloneSave:raw});
+  const reloaded=browser({valeCicloneSave:raw},{saves:true});
   reloaded.get('#saveExport').click();const actual=JSON.parse(reloaded.get('#saveJson').value);
   for(const [key,val] of Object.entries(attrs))assert.equal(actual.gear[0][key],val,key);
-  assert.deepEqual(actual.inventory,save.inventory);assert.equal(actual.version,3);assert.deepEqual(actual.passiveTree,{version:1,allocatedIds:['origin'],unspentPoints:0,totalPoints:0});assert.equal(reloaded.store.get('valeCicloneSave.v2Backup'),raw);const restart=browser(reloaded.store);restart.get('#saveExport').click();const roundTrip=JSON.parse(restart.get('#saveJson').value);assert.deepEqual(roundTrip.gear,actual.gear);assert.deepEqual(roundTrip.inventory,actual.inventory);
+  assert.deepEqual(actual.inventory,save.inventory);assert.equal(actual.version,3);assert.deepEqual(actual.passiveTree,{version:1,allocatedIds:['origin'],unspentPoints:0,totalPoints:0});assert.equal(reloaded.store.get('valeCicloneSave.v2Backup'),raw);const restart=browser(reloaded.store,{saves:true});restart.get('#saveExport').click();const roundTrip=JSON.parse(restart.get('#saveJson').value);assert.deepEqual(roundTrip.gear,actual.gear);assert.deepEqual(roundTrip.inventory,actual.inventory);
 });
 
 
 test('demonstration tree allocates connected nodes, rejects disconnected nodes, respecs safely, and survives restart',()=>{
-  const initial=browser();initial.get('#saveExport').click();const save=JSON.parse(initial.get('#saveJson').value);
+  const initial=browser(null,{saves:true});initial.get('#saveExport').click();const save=JSON.parse(initial.get('#saveJson').value);
   save.progression.points=2;save.passiveTree={version:1,allocatedIds:['origin'],unspentPoints:2,totalPoints:2};
   initial.get('#saveJson').value=JSON.stringify(save);initial.get('#saveImport').click();
   // [interface/arvore-passiva] The button grid is gone: clicks go through
@@ -336,23 +336,23 @@ test('demonstration tree allocates connected nodes, rejects disconnected nodes, 
   initial.flushTimers();
   const persisted=JSON.parse(initial.store.get('valeCicloneSave'));
   assert.equal(persisted.version,3);assert.deepEqual(persisted.passiveTree.allocatedIds,['origin']);assert.equal(persisted.passiveTree.unspentPoints,2);assert.equal(persisted.progression.points,2);
-  const restarted=browser(initial.store);restarted.get('#saveExport').click();const loaded=JSON.parse(restarted.get('#saveJson').value);
+  const restarted=browser(initial.store,{saves:true});restarted.get('#saveExport').click();const loaded=JSON.parse(restarted.get('#saveJson').value);
   assert.deepEqual(loaded.passiveTree.allocatedIds,['origin']);assert.equal(loaded.progression.points,2);assert.equal(Number(restarted.get('#hptext').textContent.split('/')[1].replace(/[^0-9]/g,'')),baseline,'reload does not duplicate or retain removed passive bonuses');
 });
 
 test('legacy v1 import keeps exact source backup and converts available points without duplicating legacy investments',()=>{
   const {legacy}=makeV1();legacy.progression.points=2;legacy.progression.nodes.vitality=1;
-  const raw='  '+JSON.stringify(legacy)+'  ';const game=browser();game.get('#saveJson').value=raw;game.get('#saveImport').click();
+  const raw='  '+JSON.stringify(legacy)+'  ';const game=browser(null,{saves:true});game.get('#saveJson').value=raw;game.get('#saveImport').click();
   assert.equal(game.store.get('valeCicloneSave.v1Backup'),raw,'import backup preserves the input bytes exactly');
   const converted=JSON.parse(game.store.get('valeCicloneSave'));assert.equal(converted.version,3);assert.equal(converted.progression.points,2);assert.equal(converted.progression.nodes.vitality,1);
   assert.equal(converted.passiveTree.unspentPoints,2);assert.equal(converted.passiveTree.totalPoints,2);assert.deepEqual(converted.passiveTree.allocatedIds,['origin']);
-  const restart=browser(game.store);restart.get('#saveExport').click();const after=JSON.parse(restart.get('#saveJson').value);
+  const restart=browser(game.store,{saves:true});restart.get('#saveExport').click();const after=JSON.parse(restart.get('#saveJson').value);
   assert.equal(after.progression.nodes.vitality,1);assert.equal(after.progression.points,2);assert.equal(after.passiveTree.unspentPoints,2);assert.deepEqual(after.passiveTree.allocatedIds,['origin']);
 });
 
 test('legacy import refuses to overwrite mismatched backup or current save',()=>{
   const {legacy}=makeV1();const raw=JSON.stringify(legacy);const oldLocal=JSON.stringify({sentinel:'do not replace'});
-  const game=browser({'valeCicloneSave':oldLocal,'valeCicloneSave.v1Backup':'different protected bytes'});
+  const game=browser({'valeCicloneSave':oldLocal,'valeCicloneSave.v1Backup':'different protected bytes'},{saves:true});
   game.get('#saveJson').value=raw;game.get('#saveImport').click();
   assert.equal(game.store.get('valeCicloneSave.v1Backup'),'different protected bytes');assert.equal(game.store.get('valeCicloneSave'),oldLocal);
   assert.match(game.get('#saveStatus').textContent,/backup legado exato não confirmado/);
@@ -360,13 +360,13 @@ test('legacy import refuses to overwrite mismatched backup or current save',()=>
 
 
 test('v2 import preserves exact source bytes before writing schema v3',()=>{
-  const game=browser();game.get('#saveExport').click();const v2=JSON.parse(game.get('#saveJson').value);
+  const game=browser(null,{saves:true});game.get('#saveExport').click();const v2=JSON.parse(game.get('#saveJson').value);
   v2.version=2;delete v2.passiveTree;v2.progression.points=1;
   const raw='\n'+JSON.stringify(v2)+'\n';game.get('#saveJson').value=raw;game.get('#saveImport').click();
   assert.equal(game.store.get('valeCicloneSave.v2Backup'),raw);
   const saved=JSON.parse(game.store.get('valeCicloneSave'));assert.equal(saved.version,3);assert.equal(saved.progression.points,1);
   assert.deepEqual(saved.passiveTree.allocatedIds,['origin']);assert.equal(saved.passiveTree.unspentPoints,1);
-  const restarted=browser(game.store);restarted.get('#saveExport').click();const roundTrip=JSON.parse(restarted.get('#saveJson').value);
+  const restarted=browser(game.store,{saves:true});restarted.get('#saveExport').click();const roundTrip=JSON.parse(restarted.get('#saveJson').value);
   assert.equal(roundTrip.progression.points,1);assert.equal(roundTrip.passiveTree.unspentPoints,1);
 });
 
@@ -379,13 +379,13 @@ test('boot tolerates real absent legacy-node elements without fabricating them',
 
 test('legacy rank purchase is blocked; new-node purchase and save/reload spend one shared point once',()=>{
   const {legacy}=makeV1();legacy.progression.points=1;legacy.progression.nodes.power=1;
-  const game=browser(null,{strictDom:true});game.get('#saveJson').value=JSON.stringify(legacy);game.get('#saveImport').click();
+  const game=browser(null,{saves:true,strictDom:true});game.get('#saveJson').value=JSON.stringify(legacy);game.get('#saveImport').click();
   const before=JSON.parse(game.store.get('valeCicloneSave'));
   assert.equal(before.progression.points,1);assert.equal(before.passiveTree.unspentPoints,1);
   assert.doesNotMatch(inline,/function\s+buyNode\s*\(/,'retired legacy purchase function is not callable');assert.doesNotMatch(inline,/['"]#node(?:Power|Vitality|Haste)['"]\)\.onclick/,'no absent legacy controls have handlers');
   const afterAttempt=JSON.parse(game.store.get('valeCicloneSave'));assert.equal(afterAttempt.progression.points,1);assert.equal(afterAttempt.passiveTree.unspentPoints,1);
   assert.ok(game.window.valeTreeUI,'tree screen hook is exposed');game.window.valeTreeUI.toggleNode('vigor');game.flushTimers();
   const bought=JSON.parse(game.store.get('valeCicloneSave'));assert.equal(bought.progression.points,0);assert.equal(bought.passiveTree.unspentPoints,0);assert.ok(bought.passiveTree.allocatedIds.includes('vigor'));
-  const reload=browser(game.store,{strictDom:true});reload.get('#saveExport').click();const saved=JSON.parse(reload.get('#saveJson').value);
+  const reload=browser(game.store,{saves:true,strictDom:true});reload.get('#saveExport').click();const saved=JSON.parse(reload.get('#saveJson').value);
   assert.equal(saved.progression.nodes.power,1,'legacy rank/buff survives unchanged');assert.equal(saved.progression.points,0);assert.equal(saved.passiveTree.unspentPoints,0);assert.ok(saved.passiveTree.allocatedIds.includes('vigor'));
 });

@@ -172,7 +172,7 @@ function browser(seed = null, options = {}) {
   class Scene { constructor(){} }
   const Phaser={Scene,CANVAS:'CANVAS',Scale:{NONE:'NONE'},Game:class{constructor(){}}};
   const document={querySelector:get,querySelectorAll:()=>[],createElement:()=>new Element('created'),getElementById:get};
-  const window={ValeCombatSystems:combat,ValeSummonSystems:summons,ValeAuraSystems:auras,ValePassiveSystems:passives,ValeEquipmentBases:bases,addEventListener(){}};
+  const window={SAVE_ENABLED:!!options.saves,ValeCombatSystems:combat,ValeSummonSystems:summons,ValeAuraSystems:auras,ValePassiveSystems:passives,ValeEquipmentBases:bases,addEventListener(){}};
   if(!options.noClasses) window.ValeCharacterClasses=classes;
   const ctx={window,document,localStorage,Phaser,Math:gameMath,Map,Set,Array,Object,Number,String,JSON,Date,console,
     setTimeout,clearTimeout,navigator:{clipboard:{writeText:async()=>{}}}};
@@ -183,7 +183,7 @@ function browser(seed = null, options = {}) {
 const exportSave = game => { game.get('#saveExport').click(); return JSON.parse(game.get('#saveJson').value); };
 
 test('boot: newGameWithClass errante shows 10/10/10 with classId errante anchored on the center start', () => {
-  const game = browser();
+  const game = browser(null,{saves:true});
   // The catalog the selection screen reads (valeCharacterAPI.getCharacterClasses
   // on the screen branch delegates to this exact list) already has seven.
   assert.equal(game.window.ValeCharacterClasses.listClasses().length, 7);
@@ -208,16 +208,16 @@ test('boot: newGameWithClass errante shows 10/10/10 with classId errante anchore
 });
 
 test('boot: an errante save survives the full reload round-trip, distinct from a legacy character', () => {
-  const game = browser();
+  const game = browser(null,{saves:true});
   game.window.valeCharacterAPI.newGameWithClass('errante');
   game.flushTimers();
   const stored = JSON.parse(game.store.get('valeCicloneSave'));
-  const reloaded = browser({ valeCicloneSave: JSON.stringify(stored) });
+  const reloaded = browser({ valeCicloneSave: JSON.stringify(stored) },{saves:true});
   assert.equal(reloaded.window.valeCharacterAPI.getCharacterClassId(), 'errante');
   assert.deepEqual(reloaded.window.valePassiveAPI.getPassiveState().allocatedIds, ['start-errante']);
   assert.ok(reloaded.get('#defenseSummary').textContent.startsWith('Força 10 · Destreza 10 · Inteligência 10'));
   // A legacy character shows the same numbers but has no class and the demo tree:
-  const legacy = browser();
+  const legacy = browser(null,{saves:true});
   assert.equal(legacy.window.valeCharacterAPI.getCharacterClassId(), null);
   assert.equal(legacy.window.valePassiveAPI.getPassiveTree().rootId, 'origin');
   assert.ok(!('classId' in exportSave(legacy)), 'legacy export still has no classId key');

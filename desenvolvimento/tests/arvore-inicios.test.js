@@ -43,7 +43,7 @@ function browser(seed = null, options = {}) {
   class Scene { constructor(){} }
   const Phaser={Scene,CANVAS:'CANVAS',Scale:{NONE:'NONE'},Game:class{constructor(){}}};
   const document={querySelector:get,querySelectorAll:()=>[],createElement:()=>new Element('created'),getElementById:get};
-  const window={ValeCombatSystems:combat,ValeSummonSystems:summons,ValeAuraSystems:auras,ValePassiveSystems:passives,ValeEquipmentBases:bases,addEventListener(){}};
+  const window={SAVE_ENABLED:!!options.saves,ValeCombatSystems:combat,ValeSummonSystems:summons,ValeAuraSystems:auras,ValePassiveSystems:passives,ValeEquipmentBases:bases,addEventListener(){}};
   if(!options.noClasses) window.ValeCharacterClasses=classes;
   const ctx={window,document,localStorage,Phaser,Math:gameMath,Map,Set,Array,Object,Number,String,JSON,Date,console,
     setTimeout,clearTimeout,navigator:{clipboard:{writeText:async()=>{}}}};
@@ -60,7 +60,7 @@ const importSave = (game, save) => { game.get('#saveJson').value = JSON.stringif
 const passiveButton = (game, nodeId) => ({ click: () => game.window.valeTreeUI.toggleNode(nodeId) });
 
 test('legacy game offers the demo tree anchored on origin, with no class in the passive state', () => {
-  const game = browser();
+  const game = browser(null,{saves:true});
   const api = game.window.valePassiveAPI;
   assert.equal(typeof api.treeForClass, 'function');
   assert.equal(api.getPassiveTree().rootId, 'origin');
@@ -74,7 +74,7 @@ test('legacy game offers the demo tree anchored on origin, with no class in the 
 });
 
 test('newGameWithClass starts the character on its class start in the shared tree', () => {
-  const game = browser();
+  const game = browser(null,{saves:true});
   game.window.valeCharacterAPI.newGameWithClass('barbaro');
   const api = game.window.valePassiveAPI;
   assert.equal(api.getPassiveTree().rootId, 'hub');
@@ -89,7 +89,7 @@ test('newGameWithClass starts the character on its class start in the shared tre
 });
 
 test('allocation in the grid walks from the class start and refuses foreign branches and start removal', () => {
-  const game = browser();
+  const game = browser(null,{saves:true});
   game.window.valeCharacterAPI.newGameWithClass('barbaro');
   const s = exportSave(game);
   s.progression.points = 2;
@@ -113,7 +113,7 @@ test('allocation in the grid walks from the class start and refuses foreign bran
 });
 
 test('class allocations survive a full reload through the stored save', () => {
-  const game = browser();
+  const game = browser(null,{saves:true});
   game.window.valeCharacterAPI.newGameWithClass('necromante');
   const s = exportSave(game);
   s.progression.points = 1;
@@ -123,14 +123,14 @@ test('class allocations survive a full reload through the stored save', () => {
   game.flushTimers();
   const stored = JSON.parse(game.store.get('valeCicloneSave'));
   assert.deepEqual(stored.passiveTree.allocatedIds, ['bonded-companions', 'start-necromante']);
-  const reloaded = browser({ valeCicloneSave: JSON.stringify(stored) });
+  const reloaded = browser({ valeCicloneSave: JSON.stringify(stored) },{saves:true});
   assert.equal(reloaded.window.valeCharacterAPI.getCharacterClassId(), 'necromante');
   assert.equal(reloaded.window.valePassiveAPI.getPassiveTree().rootId, 'hub');
   assert.deepEqual(reloaded.window.valePassiveAPI.getPassiveState().allocatedIds, ['bonded-companions', 'start-necromante']);
 });
 
 test('a class save carrying a legacy demo passive block is converted with points refunded', () => {
-  const game = browser();
+  const game = browser(null,{saves:true});
   const s = exportSave(game);
   s.classId = 'paladino';
   s.progression.points = 1;
@@ -150,9 +150,9 @@ test('a class save carrying a legacy demo passive block is converted with points
 });
 
 test('importing a legacy save after a class game returns to the demo tree', () => {
-  const donor = browser();
+  const donor = browser(null,{saves:true});
   const legacy = exportSave(donor);
-  const game = browser();
+  const game = browser(null,{saves:true});
   game.window.valeCharacterAPI.newGameWithClass('andarilho');
   assert.equal(game.window.valePassiveAPI.getPassiveTree().rootId, 'hub');
   importSave(game, legacy);
