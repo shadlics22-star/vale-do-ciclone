@@ -234,7 +234,7 @@ test('four summon types charge mana, attack through combat adapter, and traps/mi
 
 
 test('aura modifiers and curse change real combat damage; v3 reload resets transient abilities without changing schema',()=>{
-  const game=browser(null,{saves:true,random:()=>.99});
+  const game=browser(null,{saves:true,random:()=>.9}); // Fase 3: 0.99 >= teto de acerto (0.95) faria todo swing errar; 0.9 acerta o monstro do vale (chance 0.93) sem critar
   game.get('#saveExport').click();const save=JSON.parse(game.get('#saveJson').value);
   save.attackTimer=5;save.world.player={x:165,y:112};
   save.world.monsters=save.world.monsters.map((m,i)=>i===0?{...m,x:165,y:112,hp:10000,max:10000,hit:1.5}:{...m,x:310,y:200,hp:10000,max:10000});
@@ -261,12 +261,13 @@ test('aura modifiers and curse change real combat damage; v3 reload resets trans
 
 
 test('earned charges modify real player damage through combat API',()=>{
-  const setup=browser(null,{saves:true,random:()=>.99});setup.get('#saveExport').click();const template=JSON.parse(setup.get('#saveJson').value);
+  // Fase 3: random 0.9 neste teste (0.99 erraria todo ataque: teto de acerto 0.95)
+  const setup=browser(null,{saves:true,random:()=>.9});setup.get('#saveExport').click();const template=JSON.parse(setup.get('#saveJson').value);
   template.attackTimer=5;template.world.player={x:165,y:112};
   template.world.monsters=template.world.monsters.map((m,i)=>i===0?{...m,x:165,y:112,hp:10000,max:10000}:{...m,x:310,y:200,hp:10000,max:10000});
-  const plain=browser(null,{saves:true,random:()=>.99});plain.get('#saveJson').value=JSON.stringify(template);plain.get('#saveImport').click();
+  const plain=browser(null,{saves:true,random:()=>.9});plain.get('#saveJson').value=JSON.stringify(template);plain.get('#saveImport').click();
   plain.get('#hit').click();plain.get('#saveExport').click();const plainDamage=10000-JSON.parse(plain.get('#saveJson').value).world.monsters[0].hp;
-  const charged=browser(null,{saves:true,random:()=>.99});const seeded={...template,world:{...template.world,monsters:template.world.monsters.map((m,i)=>i===0?{...m,hp:.1,max:10000}:{...m,x:165,y:112})}};
+  const charged=browser(null,{saves:true,random:()=>.9});const seeded={...template,world:{...template.world,monsters:template.world.monsters.map((m,i)=>i===0?{...m,hp:.1,max:10000}:{...m,x:165,y:112})}};
   charged.get('#saveJson').value=JSON.stringify(seeded);charged.get('#saveImport').click();charged.get('#placeTrap').click();charged.window.valePhaserHooks.update(.05);
   assert.match(charged.get('#abilityState').textContent,/cargas P\/F\/R 1\/1\/1/,'the ordinary world kill grants combat charges');
   charged.get('#saveExport').click();const afterTrap=JSON.parse(charged.get('#saveJson').value);const target=afterTrap.world.monsters.find(m=>m.hp>0&&m.x===165&&m.y===112);assert.ok(target,'a live target remains in melee range');const targetBefore=target.hp;
@@ -287,7 +288,8 @@ test('same-session v2 import clears transient aura, summons, curse, and charges 
 
 test('curse reduces damage dealt by the cursed monster',()=>{
   const incomingDamage=cursed=>{
-    const game=browser(null,{saves:true,random:()=>.99});game.get('#saveExport').click();const save=JSON.parse(game.get('#saveJson').value);
+    // Fase 3: precisao x evasao — 0.9 < 0.913 (acerto do monstro) e >= 0.05 (sem critico)
+    const game=browser(null,{saves:true,random:()=>.9});game.get('#saveExport').click();const save=JSON.parse(game.get('#saveJson').value);
     save.attackTimer=5;save.world.player={x:165,y:112};save.world.monsters=save.world.monsters.map((m,i)=>i===0?{...m,x:165,y:112,hp:10000,max:10000,damage:10,hit:.01}:{...m,x:310,y:200,hp:10000,max:10000,hit:5});
     game.get('#saveJson').value=JSON.stringify(save);game.get('#saveImport').click();if(cursed)game.get('#curseButton').click();
     const total=()=>parseInt(game.get('#hptext').textContent,10)+parseInt(game.get('#shieldText').textContent,10);const before=total();game.window.valePhaserHooks.update(.05);return before-total();
