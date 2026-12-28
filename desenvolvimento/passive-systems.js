@@ -16,8 +16,28 @@
   const DAMAGE_TYPES = Object.freeze(['physical', 'fire', 'cold', 'lightning', 'chaos']);
   const ATTRIBUTE_TYPES = Object.freeze(['strength', 'dexterity', 'intelligence']);
   const RESOURCES = Object.freeze(['life', 'mana']);
+  const RESISTANCE_TYPES = Object.freeze(['fire', 'cold', 'lightning', 'chaos']);
+  const RESISTANCE_MODIFIER_TYPES = Object.freeze(['fire', 'cold', 'lightning', 'chaos', 'all']);
+  const REGEN_POOLS = Object.freeze(['life', 'mana', 'energyShield']);
+  const REGEN_KINDS = Object.freeze(['flat', 'percent', 'rate']);
   const MINION_TYPES = Object.freeze(['minions', 'totems']);
   const FLAG_TYPES = Object.freeze(['cannotBeFrozen', 'cannotBeStunned', 'lifeLeech']);
+  const AILMENT_TYPES = Object.freeze(['burning', 'poisoned', 'bleeding', 'chilled', 'shocked', 'weakened']);
+  const AILMENT_MODIFIER_TYPES = Object.freeze(['burning', 'poisoned', 'bleeding', 'chilled', 'shocked', 'weakened', 'all']);
+  const AILMENT_KINDS = Object.freeze(['chance', 'damage', 'duration', 'effect']);
+  const PENETRATION_MODIFIER_TYPES = Object.freeze(['fire', 'cold', 'lightning', 'chaos', 'all']);
+  // Etapa 2, Fase 4 — qualificadores de fonte. Todo golpe carrega um
+  // contexto (fontes + tipo de arma + contextos de empunhadura) e os buckets
+  // `qualified.<qualificador>` só compõem quando o qualificador está ativo
+  // no contexto — fail-closed: sem a tag, o bucket não aplica. Os compostos
+  // ativam quando TODAS as partes estão presentes no contexto.
+  const SOURCE_QUALIFIERS = Object.freeze(['attack', 'spell', 'projectile', 'melee', 'area', 'minion', 'totem']);
+  const WEAPON_QUALIFIERS = Object.freeze(['sword', 'axe', 'mace', 'staff', 'wand', 'bow', 'dagger', 'claw', 'sceptre', 'unarmed']);
+  const CONTEXT_QUALIFIERS = Object.freeze(['oneHanded', 'twoHanded', 'dualWielding', 'shield']);
+  const COMPOUND_QUALIFIERS = Object.freeze(['twoHandedMelee', 'oneHandedMelee', 'attackProjectile']);
+  const QUALIFIERS = Object.freeze([...SOURCE_QUALIFIERS, ...WEAPON_QUALIFIERS, ...CONTEXT_QUALIFIERS, ...COMPOUND_QUALIFIERS]);
+  const IMPALE_KEYS = Object.freeze(['chance', 'effect']);
+  const LEECH_KEYS = Object.freeze(['life', 'mana', 'energyShield', 'rate']);
   const TREE_DATA = new WeakMap();
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   const isRecord = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -59,12 +79,52 @@
   }
   function normalizeModifiers(input, nodeId) {
     if (!isRecord(input)) fail('Modifiers must be an object for node: ' + nodeId);
-    const allowed = new Set(['maxLife', 'maxMana', 'armor', 'evasion', 'damage', 'attributes', 'reservationEfficiency', 'reservedLife', 'reservedMana', 'minionLimits', 'flags', 'increased']);
+    const allowed = new Set(['maxLife', 'maxMana', 'armor', 'evasion', 'damage', 'attributes', 'reservationEfficiency', 'reservedLife', 'reservedMana', 'minionLimits', 'flags', 'increased', 'resistances', 'maxResistances', 'critical', 'regeneration', 'block', 'movementSpeed', 'maxEnergyShield', 'energyShieldRechargeRate', 'accuracy', 'ailments', 'penetration', 'impale', 'leech', 'attackSpeed', 'castSpeed', 'area', 'conversion', 'gainAsExtra', 'qualified']);
     for (const key of Object.keys(input)) if (!allowed.has(key)) fail('Unknown modifier type: ' + key);
     const out = {};
-    for (const key of ['maxLife', 'maxMana', 'armor', 'evasion', 'reservedLife', 'reservedMana']) {
+    for (const key of ['maxLife', 'maxMana', 'armor', 'evasion', 'reservedLife', 'reservedMana', 'maxEnergyShield', 'energyShieldRechargeRate', 'block', 'movementSpeed', 'accuracy', 'attackSpeed', 'castSpeed']) {
       if (own(input, key)) out[key] = finiteModifier(ownValue(input, key), key);
     }
+    // Fase 4 helpers: a damage bucket ({flat|increased|more} per element,
+    // with the legacy bare damage.<type> = flat shorthand) and an ailments
+    // bucket (kind x type), validated exactly like the top-level ones. They
+    // serve the `area` nest and every `qualified.<qualificador>` bucket.
+    const damageBucket = (source, label) => {
+      if (!isRecord(source)) fail(label + ' modifiers must be an object');
+      const target = { flat: {}, increased: {}, more: {} };
+      for (const subkey of Object.keys(source)) {
+        if (DAMAGE_TYPES.includes(subkey)) {
+          target.flat[subkey] = finiteModifier(ownValue(source, subkey), label + '.' + subkey);
+          continue;
+        }
+        if (!['flat', 'increased', 'more'].includes(subkey)) fail('Unknown ' + label + ' modifier: ' + subkey);
+        const values = ownValue(source, subkey);
+        if (!isRecord(values)) fail(label + '.' + subkey + ' modifiers must be an object');
+        for (const type of Object.keys(values)) {
+          if (!DAMAGE_TYPES.includes(type)) fail('Unknown ' + label + ' modifier: ' + type);
+          const value = finiteModifier(ownValue(values, type), label + '.' + subkey + '.' + type);
+          if (subkey === 'more' && value < -1) fail(label + '.more modifiers cannot reduce damage below zero');
+          target[subkey][type] = value;
+        }
+      }
+      return target;
+    };
+    const ailmentsBucket = (source, label) => {
+      if (!isRecord(source)) fail(label + ' modifiers must be an object');
+      const target = {};
+      for (const kind of Object.keys(source)) {
+        if (!AILMENT_KINDS.includes(kind)) fail('Unknown ' + label + ' modifier: ' + kind);
+        const values = ownValue(source, kind);
+        if (!isRecord(values)) fail(label + '.' + kind + ' modifiers must be an object');
+        const inner = {};
+        for (const type of Object.keys(values)) {
+          if (!AILMENT_MODIFIER_TYPES.includes(type)) fail('Unknown ' + label + ' type: ' + type);
+          inner[type] = finiteModifier(ownValue(values, type), label + '.' + kind + '.' + type);
+        }
+        target[kind] = inner;
+      }
+      return target;
+    };
     const nested = (key, supported) => {
       if (!own(input, key)) return;
       const source = ownValue(input, key);
@@ -110,15 +170,142 @@
     nested('reservationEfficiency', RESOURCES);
     nested('minionLimits', MINION_TYPES);
     nested('flags', FLAG_TYPES);
+    // Etapa 2 (Fases 1+2): resistances/maxResistances accept the four damage
+    // types plus 'all' (elemental: fire/cold/lightning — chaos is separate,
+    // as in PoE's "all Elemental Resistances"). critical.chance is the summed
+    // INCREASED fraction over the base chance; critical.multiplier is the
+    // summed additive fraction on the multiplier (PoE's "+X% to Critical
+    // Strike Multiplier"). regeneration nests flat/percent/rate per pool.
+    nested('resistances', RESISTANCE_MODIFIER_TYPES);
+    nested('maxResistances', RESISTANCE_MODIFIER_TYPES);
+    nested('critical', ['chance', 'multiplier']);
+    // Fase 3: penetration (with 'all'), impale and leech are single-level
+    // nests; ailments nests two levels (kind x type, type may be 'all').
+    nested('penetration', PENETRATION_MODIFIER_TYPES);
+    nested('impale', IMPALE_KEYS);
+    nested('leech', LEECH_KEYS);
+    if (own(input, 'ailments')) {
+      const source = ownValue(input, 'ailments');
+      if (!isRecord(source)) fail('ailments modifiers must be an object');
+      const target = {};
+      for (const kind of Object.keys(source)) {
+        if (!AILMENT_KINDS.includes(kind)) fail('Unknown ailments modifier: ' + kind);
+        const values = ownValue(source, kind);
+        if (!isRecord(values)) fail('ailments.' + kind + ' modifiers must be an object');
+        const inner = {};
+        for (const type of Object.keys(values)) {
+          if (!AILMENT_MODIFIER_TYPES.includes(type)) fail('Unknown ailments type: ' + type);
+          inner[type] = finiteModifier(ownValue(values, type), 'ailments.' + kind + '.' + type);
+        }
+        target[kind] = inner;
+      }
+      out.ailments = target;
+    }
+    if (own(input, 'regeneration')) {
+      const source = ownValue(input, 'regeneration');
+      if (!isRecord(source)) fail('regeneration modifiers must be an object');
+      const target = {};
+      for (const kind of Object.keys(source)) {
+        if (!REGEN_KINDS.includes(kind)) fail('Unknown regeneration modifier: ' + kind);
+        const values = ownValue(source, kind);
+        if (!isRecord(values)) fail('regeneration.' + kind + ' modifiers must be an object');
+        const inner = {};
+        for (const pool of Object.keys(values)) {
+          if (!REGEN_POOLS.includes(pool)) fail('Unknown regeneration pool: ' + pool);
+          inner[pool] = finiteModifier(ownValue(values, pool), 'regeneration.' + kind + '.' + pool);
+        }
+        target[kind] = inner;
+      }
+      out.regeneration = target;
+    }
     if (own(input, 'increased')) {
       const source = ownValue(input, 'increased');
       if (!isRecord(source)) fail('increased modifiers must be an object');
       const target = {};
       for (const subkey of Object.keys(source)) {
-        if (!['maxLife', 'maxMana', 'armor', 'evasion'].includes(subkey)) fail('Unknown increased modifier: ' + subkey);
+        if (!['maxLife', 'maxMana', 'armor', 'evasion', 'maxEnergyShield', 'accuracy'].includes(subkey)) fail('Unknown increased modifier: ' + subkey);
         target[subkey] = finiteModifier(source[subkey], 'increased.' + subkey);
       }
       out.increased = target;
+    }
+    // Etapa 2, Fase 4 — área de efeito: ofEffect escala os raios/áreas do
+    // loop; damage é o increased de dano das skills em área e DOBRA no
+    // bucket qualified.area.damage na agregação (um só caminho de consumo).
+    if (own(input, 'area')) {
+      const source = ownValue(input, 'area');
+      if (!isRecord(source)) fail('area modifiers must be an object');
+      const target = {};
+      for (const subkey of Object.keys(source)) {
+        if (!['ofEffect', 'damage'].includes(subkey)) fail('Unknown area modifier: ' + subkey);
+        target[subkey] = finiteModifier(ownValue(source, subkey), 'area.' + subkey);
+      }
+      out.area = target;
+    }
+    // Conversão e ganho-como-extra: { <origem>: { <destino>: fração } }.
+    // Frações podem passar de 1 na soma (a conversão escala proporcional no
+    // consumo, como no PoE); origem igual ao destino é rejeitada.
+    for (const key of ['conversion', 'gainAsExtra']) {
+      if (!own(input, key)) continue;
+      const source = ownValue(input, key);
+      if (!isRecord(source)) fail(key + ' modifiers must be an object');
+      const target = {};
+      for (const from of Object.keys(source)) {
+        if (!DAMAGE_TYPES.includes(from)) fail('Unknown ' + key + ' origin: ' + from);
+        const dests = ownValue(source, from);
+        if (!isRecord(dests)) fail(key + '.' + from + ' modifiers must be an object');
+        const inner = {};
+        for (const to of Object.keys(dests)) {
+          if (!DAMAGE_TYPES.includes(to)) fail('Unknown ' + key + ' destination: ' + to);
+          if (to === from) fail(key + ' cannot map a type onto itself: ' + from);
+          inner[to] = finiteModifier(ownValue(dests, to), key + '.' + from + '.' + to);
+        }
+        target[from] = inner;
+      }
+      out[key] = target;
+    }
+    // Buckets qualificados: um por qualificador conhecido, cada um com os
+    // eixos que o contexto de golpe sabe honrar (dano, crítico, velocidades,
+    // bloqueio, precisão, ailments). Qualquer outra chave é rejeitada —
+    // fail-closed também na autoria.
+    if (own(input, 'qualified')) {
+      const source = ownValue(input, 'qualified');
+      if (!isRecord(source)) fail('qualified modifiers must be an object');
+      const target = {};
+      for (const qualifier of Object.keys(source)) {
+        if (!QUALIFIERS.includes(qualifier)) fail('Unknown qualifier: ' + qualifier);
+        const bucketSrc = ownValue(source, qualifier);
+        if (!isRecord(bucketSrc)) fail('qualified.' + qualifier + ' modifiers must be an object');
+        const bucket = {};
+        for (const axis of Object.keys(bucketSrc)) {
+          if (!['damage', 'critical', 'attackSpeed', 'castSpeed', 'block', 'accuracy', 'ailments'].includes(axis)) {
+            fail('Unknown qualified.' + qualifier + ' modifier: ' + axis);
+          }
+          const value = ownValue(bucketSrc, axis);
+          if (axis === 'damage') bucket.damage = damageBucket(value, 'qualified.' + qualifier + '.damage');
+          else if (axis === 'ailments') bucket.ailments = ailmentsBucket(value, 'qualified.' + qualifier + '.ailments');
+          else if (axis === 'critical') {
+            if (!isRecord(value)) fail('qualified.' + qualifier + '.critical modifiers must be an object');
+            const crit = {};
+            for (const subkey of Object.keys(value)) {
+              if (!['chance', 'multiplier'].includes(subkey)) fail('Unknown qualified.' + qualifier + '.critical modifier: ' + subkey);
+              crit[subkey] = finiteModifier(ownValue(value, subkey), 'qualified.' + qualifier + '.critical.' + subkey);
+            }
+            bucket.critical = crit;
+          } else if (axis === 'accuracy') {
+            if (!isRecord(value)) fail('qualified.' + qualifier + '.accuracy modifiers must be an object');
+            const acc = {};
+            for (const subkey of Object.keys(value)) {
+              if (!['flat', 'increased'].includes(subkey)) fail('Unknown qualified.' + qualifier + '.accuracy modifier: ' + subkey);
+              acc[subkey] = finiteModifier(ownValue(value, subkey), 'qualified.' + qualifier + '.accuracy.' + subkey);
+            }
+            bucket.accuracy = acc;
+          } else {
+            bucket[axis] = finiteModifier(value, 'qualified.' + qualifier + '.' + axis);
+          }
+        }
+        target[qualifier] = bucket;
+      }
+      out.qualified = target;
     }
     return out;
   }
@@ -309,16 +496,92 @@
   function aggregateEffects(tree, state) {
     const { data, allocated } = assertState(tree, state);
     const sums = { maxLife: 0, maxMana: 0, armor: 0, evasion: 0, reservedLife: 0, reservedMana: 0,
-      damage: {}, damageIncreased: {}, damageMoreFactor: {}, attributes: {}, reservationEfficiency: {}, minionLimits: {}, flags: {}, increased: { maxLife: 0, maxMana: 0, armor: 0, evasion: 0 } };
+      maxEnergyShield: 0, energyShieldRechargeRate: 0, block: 0, movementSpeed: 0, accuracy: 0,
+      damage: {}, damageIncreased: {}, damageMoreFactor: {}, attributes: {}, reservationEfficiency: {}, minionLimits: {}, flags: {},
+      resistances: {}, maxResistances: {}, critical: { chance: 0, multiplier: 0 },
+      regeneration: { flat: {}, percent: {}, rate: {} },
+      ailments: { chance: {}, damage: {}, duration: {}, effect: {} },
+      penetration: {}, impale: { chance: 0, effect: 0 },
+      leech: { life: 0, mana: 0, energyShield: 0, rate: 0 },
+      attackSpeed: 0, castSpeed: 0,
+      area: { ofEffect: 0, damage: 0 },
+      conversion: {}, gainAsExtra: {}, qualified: {},
+      increased: { maxLife: 0, maxMana: 0, armor: 0, evasion: 0, maxEnergyShield: 0, accuracy: 0 } };
+    // Fase 4: um bucket zerado por qualificador, na mesma forma do
+    // vocabulário (dano por elemento, ailments por tipo já expandidos do
+    // 'all' na soma, como nos buckets globais).
+    const zeroQualifiedBucket = () => {
+      const bucket = { damage: {}, damageIncreased: {}, damageMoreFactor: {}, critical: { chance: 0, multiplier: 0 },
+        attackSpeed: 0, castSpeed: 0, block: 0, accuracy: { flat: 0, increased: 0 },
+        ailments: { chance: {}, damage: {}, duration: {}, effect: {} } };
+      for (const type of DAMAGE_TYPES) { bucket.damage[type] = 0; bucket.damageIncreased[type] = 0; bucket.damageMoreFactor[type] = 1; }
+      for (const kind of AILMENT_KINDS) for (const type of AILMENT_TYPES) bucket.ailments[kind][type] = 0;
+      return bucket;
+    };
+    for (const qualifier of QUALIFIERS) sums.qualified[qualifier] = zeroQualifiedBucket();
+    for (const type of DAMAGE_TYPES) { sums.conversion[type] = {}; sums.gainAsExtra[type] = {}; for (const dest of DAMAGE_TYPES) { sums.conversion[type][dest] = 0; sums.gainAsExtra[type][dest] = 0; } }
+    for (const kind of AILMENT_KINDS) for (const type of AILMENT_TYPES) sums.ailments[kind][type] = 0;
+    for (const type of RESISTANCE_TYPES) sums.penetration[type] = 0;
     for (const type of DAMAGE_TYPES) { sums.damage[type] = 0; sums.damageIncreased[type] = 0; sums.damageMoreFactor[type] = 1; }
     for (const type of ATTRIBUTE_TYPES) sums.attributes[type] = 0;
     for (const type of RESOURCES) sums.reservationEfficiency[type] = 0;
     for (const type of MINION_TYPES) sums.minionLimits[type] = 0;
     for (const type of FLAG_TYPES) sums.flags[type] = false;
+    for (const type of RESISTANCE_TYPES) { sums.resistances[type] = 0; sums.maxResistances[type] = 0; }
+    for (const kind of REGEN_KINDS) for (const pool of REGEN_POOLS) sums.regeneration[kind][pool] = 0;
     for (const id of Array.from(allocated).sort()) {
       const mods = data.byId.get(id).modifiers;
-      for (const key of ['maxLife', 'maxMana', 'armor', 'evasion', 'reservedLife', 'reservedMana']) sums[key] = boundedAdd(sums[key], mods[key] || 0);
-      for (const key of ['maxLife', 'maxMana', 'armor', 'evasion']) sums.increased[key] = boundedAdd(sums.increased[key], (mods.increased && mods.increased[key]) || 0);
+      for (const key of ['maxLife', 'maxMana', 'armor', 'evasion', 'reservedLife', 'reservedMana', 'maxEnergyShield', 'energyShieldRechargeRate', 'block', 'movementSpeed', 'accuracy', 'attackSpeed', 'castSpeed']) sums[key] = boundedAdd(sums[key], mods[key] || 0);
+      // Fase 4: área, conversão/ganho e buckets qualificados. O `area.damage`
+      // do nó dobra no bucket qualified.area (mesmo destino do consumo).
+      sums.area.ofEffect = boundedAdd(sums.area.ofEffect, (mods.area && mods.area.ofEffect) || 0);
+      sums.area.damage = boundedAdd(sums.area.damage, (mods.area && mods.area.damage) || 0);
+      if (mods.area && mods.area.damage) {
+        for (const type of DAMAGE_TYPES) sums.qualified.area.damageIncreased[type] = boundedAdd(sums.qualified.area.damageIncreased[type], mods.area.damage);
+      }
+      for (const mapKey of ['conversion', 'gainAsExtra']) {
+        const map = mods[mapKey];
+        if (!map) continue;
+        for (const from of Object.keys(map)) for (const to of Object.keys(map[from])) sums[mapKey][from][to] = boundedAdd(sums[mapKey][from][to], map[from][to]);
+      }
+      if (mods.qualified) {
+        for (const qualifier of Object.keys(mods.qualified)) {
+          const src = mods.qualified[qualifier], dst = sums.qualified[qualifier];
+          if (!dst) continue;
+          for (const type of DAMAGE_TYPES) {
+            const damage = src.damage || {};
+            dst.damage[type] = boundedAdd(dst.damage[type], damage.flat && damage.flat[type] || 0);
+            dst.damageIncreased[type] = boundedAdd(dst.damageIncreased[type], damage.increased && damage.increased[type] || 0);
+            dst.damageMoreFactor[type] = boundedFactor(dst.damageMoreFactor[type], damage.more && damage.more[type] || 0);
+          }
+          dst.critical.chance = boundedAdd(dst.critical.chance, (src.critical && src.critical.chance) || 0);
+          dst.critical.multiplier = boundedAdd(dst.critical.multiplier, (src.critical && src.critical.multiplier) || 0);
+          dst.attackSpeed = boundedAdd(dst.attackSpeed, src.attackSpeed || 0);
+          dst.castSpeed = boundedAdd(dst.castSpeed, src.castSpeed || 0);
+          dst.block = boundedAdd(dst.block, src.block || 0);
+          dst.accuracy.flat = boundedAdd(dst.accuracy.flat, (src.accuracy && src.accuracy.flat) || 0);
+          dst.accuracy.increased = boundedAdd(dst.accuracy.increased, (src.accuracy && src.accuracy.increased) || 0);
+          for (const kind of AILMENT_KINDS) {
+            for (const type of AILMENT_TYPES) {
+              dst.ailments[kind][type] = boundedAdd(dst.ailments[kind][type], (src.ailments && src.ailments[kind] && src.ailments[kind][type]) || 0);
+              dst.ailments[kind][type] = boundedAdd(dst.ailments[kind][type], (src.ailments && src.ailments[kind] && src.ailments[kind].all) || 0);
+            }
+          }
+        }
+      }
+      for (const key of ['maxLife', 'maxMana', 'armor', 'evasion', 'maxEnergyShield', 'accuracy']) sums.increased[key] = boundedAdd(sums.increased[key], (mods.increased && mods.increased[key]) || 0);
+      for (const kind of AILMENT_KINDS) {
+        for (const type of AILMENT_TYPES) {
+          sums.ailments[kind][type] = boundedAdd(sums.ailments[kind][type], (mods.ailments && mods.ailments[kind] && mods.ailments[kind][type]) || 0);
+          sums.ailments[kind][type] = boundedAdd(sums.ailments[kind][type], (mods.ailments && mods.ailments[kind] && mods.ailments[kind].all) || 0);
+        }
+      }
+      for (const type of RESISTANCE_TYPES) {
+        sums.penetration[type] = boundedAdd(sums.penetration[type], (mods.penetration && mods.penetration[type]) || 0);
+        sums.penetration[type] = boundedAdd(sums.penetration[type], (mods.penetration && mods.penetration.all) || 0);
+      }
+      for (const key of IMPALE_KEYS) sums.impale[key] = boundedAdd(sums.impale[key], (mods.impale && mods.impale[key]) || 0);
+      for (const key of LEECH_KEYS) sums.leech[key] = boundedAdd(sums.leech[key], (mods.leech && mods.leech[key]) || 0);
       for (const type of DAMAGE_TYPES) {
         const damage = mods.damage || {};
         sums.damage[type] = boundedAdd(sums.damage[type], damage.flat && damage.flat[type] || 0);
@@ -327,6 +590,21 @@
       }
       for (const group of ['attributes', 'reservationEfficiency', 'minionLimits']) {
         for (const key of Object.keys(mods[group] || {})) sums[group][key] = boundedAdd(sums[group][key], mods[group][key]);
+      }
+      // 'all' resistances expand onto the three elementals only (chaos keeps
+      // its own lines, exactly like PoE's "all Elemental Resistances").
+      for (const type of RESISTANCE_TYPES) {
+        sums.resistances[type] = boundedAdd(sums.resistances[type], (mods.resistances && mods.resistances[type]) || 0);
+        sums.maxResistances[type] = boundedAdd(sums.maxResistances[type], (mods.maxResistances && mods.maxResistances[type]) || 0);
+      }
+      for (const type of ['fire', 'cold', 'lightning']) {
+        sums.resistances[type] = boundedAdd(sums.resistances[type], (mods.resistances && mods.resistances.all) || 0);
+        sums.maxResistances[type] = boundedAdd(sums.maxResistances[type], (mods.maxResistances && mods.maxResistances.all) || 0);
+      }
+      sums.critical.chance = boundedAdd(sums.critical.chance, (mods.critical && mods.critical.chance) || 0);
+      sums.critical.multiplier = boundedAdd(sums.critical.multiplier, (mods.critical && mods.critical.multiplier) || 0);
+      for (const kind of REGEN_KINDS) {
+        for (const pool of REGEN_POOLS) sums.regeneration[kind][pool] = boundedAdd(sums.regeneration[kind][pool], (mods.regeneration && mods.regeneration[kind] && mods.regeneration[kind][pool]) || 0);
       }
       for (const key of Object.keys(mods.flags || {})) sums.flags[key] = sums.flags[key] || mods.flags[key];
     }
@@ -353,10 +631,40 @@
       resources[key] = pool;
     }
     next.resources = resources;
+    // Energy Shield pool (Etapa 2, Fase 1): composed only when the base
+    // character carries the pool — max = (base + flat) × (1 + increased),
+    // the same shape as life/mana. Callers that derive the base max from
+    // attributes (the game loop) correct the derived part themselves.
+    if (own(resourcesSrc, 'energyShield')) {
+      const poolSrc = record(ownValue(resourcesSrc, 'energyShield'));
+      const pool = copyOwnData(poolSrc);
+      const max = Math.max(0, (safeBaseNumber(ownValue(poolSrc, 'max')) + effects.maxEnergyShield) * Math.max(0, 1 + effects.increased.maxEnergyShield));
+      pool.max = max;
+      pool.current = clamp(safeBaseNumber(ownValue(poolSrc, 'current')), 0, max);
+      resources.energyShield = pool;
+    }
     const defenseSrc = record(ownValue(src, 'defense'));
     const defense = copyOwnData(defenseSrc);
     defense.armor = Math.max(0, (safeBaseNumber(ownValue(defenseSrc, 'armor')) + effects.armor) * Math.max(0, 1 + effects.increased.armor));
     defense.evasion = Math.max(0, (safeBaseNumber(ownValue(defenseSrc, 'evasion')) + effects.evasion) * Math.max(0, 1 + effects.increased.evasion));
+    // Resistances (Fase 1): passives write into the same pool gear feeds —
+    // value = base + aggregate (no clamp here; combat clamps per element to
+    // the cap). Caps ride along as defense.resistanceCaps (base 0.75 each,
+    // raised by maxResistances) so createCombatant can honour them.
+    if (own(defenseSrc, 'resistances')) {
+      const resistSrc = record(ownValue(defenseSrc, 'resistances'));
+      const capsSrc = record(ownValue(defenseSrc, 'resistanceCaps'));
+      const resistances = copyOwnData(resistSrc), caps = copyOwnData(capsSrc);
+      for (const type of RESISTANCE_TYPES) {
+        resistances[type] = safeBaseNumber(ownValue(resistSrc, type)) + effects.resistances[type];
+        caps[type] = (own(capsSrc, type) ? safeBaseNumber(ownValue(capsSrc, type)) : 0.75) + effects.maxResistances[type];
+      }
+      defense.resistances = resistances;
+      defense.resistanceCaps = caps;
+    }
+    // Block (Fase 1): one shared chance, summed onto the gear value — the
+    // attack/spell split is Fase 4, the motor's block is already unified.
+    if (own(defenseSrc, 'blockChance')) defense.blockChance = safeBaseNumber(ownValue(defenseSrc, 'blockChance')) + effects.block;
     next.defense = defense;
     const damageSrc = record(ownValue(src, 'damage'));
     const damage = copyOwnData(damageSrc);
@@ -366,6 +674,44 @@
       damage[key] = clamp(Math.max(0, flat) * increasedFactor * effects.damageMoreFactor[key], 0, MAX_EFFECT);
     }
     next.damage = damage;
+    // Critical (Fase 1): replaces the loop's hand-written fixed crit with the
+    // PoE composition over the base the caller supplies — chance scales
+    // multiplicatively (base × (1 + Σ increased)), multiplier adds
+    // (base + Σ "+% to multiplier"). With no crit passives both reduce to
+    // the base untouched (the loop's base is the legacy .05 / 1.5).
+    if (own(src, 'critical')) {
+      const critSrc = record(ownValue(src, 'critical'));
+      const baseChance = own(critSrc, 'chance') ? safeBaseNumber(ownValue(critSrc, 'chance')) : 0.05;
+      const baseMultiplier = own(critSrc, 'multiplier') ? safeBaseNumber(ownValue(critSrc, 'multiplier')) : 1.5;
+      next.critical = {
+        chance: clamp(baseChance * Math.max(0, 1 + effects.critical.chance), 0, 1),
+        multiplier: Math.max(1, baseMultiplier + effects.critical.multiplier)
+      };
+    }
+    // Regeneration (Fase 1): per pool, (base + flat + percent × final max)
+    // × (1 + rate). The Energy Shield base rate is the shield's recharge
+    // trickle: it is scaled by energyShieldRechargeRate instead of the regen
+    // rate, and the flat/percent ES regen adds on top — PoE keeps recharge
+    // and regeneration as separate recovery channels too.
+    if (own(src, 'regeneration')) {
+      const regenSrc = record(ownValue(src, 'regeneration'));
+      const regeneration = copyOwnData(regenSrc);
+      const poolMax = { life: next.resources.life.max, mana: next.resources.mana.max, energyShield: next.resources.energyShield ? next.resources.energyShield.max : 0 };
+      for (const pool of REGEN_POOLS) {
+        const base = safeBaseNumber(ownValue(regenSrc, pool));
+        const gained = effects.regeneration.flat[pool] + effects.regeneration.percent[pool] * poolMax[pool];
+        regeneration[pool] = pool === 'energyShield'
+          ? Math.max(0, base * Math.max(0, 1 + effects.energyShieldRechargeRate) + gained * Math.max(0, 1 + effects.regeneration.rate[pool]))
+          : Math.max(0, (base + gained) * Math.max(0, 1 + effects.regeneration.rate[pool]));
+      }
+      next.regeneration = regeneration;
+    }
+    // Accuracy (Fase 3): (base + flat) x (1 + increased), only when the base
+    // character carries the field — otherwise the output stays identical.
+    if (own(src, 'accuracy')) next.accuracy = Math.max(0, (safeBaseNumber(ownValue(src, 'accuracy')) + effects.accuracy) * Math.max(0, 1 + effects.increased.accuracy));
+    // Movement speed (Fase 1): sums into the same additive bucket gear uses
+    // (the loop's move is 1 + Σ gear fractions).
+    if (own(src, 'movementSpeed')) next.movementSpeed = safeBaseNumber(ownValue(src, 'movementSpeed')) + effects.movementSpeed;
     const reservationSrc = record(ownValue(src, 'reservationEfficiency'));
     const reservationEfficiency = copyOwnData(reservationSrc);
     for (const key of RESOURCES) reservationEfficiency[key] = Math.max(0, safeBaseNumber(ownValue(reservationSrc, key)) + effects.reservationEfficiency[key]);
@@ -801,6 +1147,9 @@
 
   return Object.freeze({
     DAMAGE_TYPES, ATTRIBUTE_TYPES, RESOURCES, MINION_TYPES, FLAG_TYPES,
+    RESISTANCE_TYPES, RESISTANCE_MODIFIER_TYPES, REGEN_POOLS, REGEN_KINDS,
+    AILMENT_TYPES, AILMENT_MODIFIER_TYPES, AILMENT_KINDS,
+    SOURCE_QUALIFIERS, WEAPON_QUALIFIERS, CONTEXT_QUALIFIERS, COMPOUND_QUALIFIERS, QUALIFIERS,
     createTree, createDemoTree, createClassTree, getClassStart, listClassStarts,
     createState, grantPoints, allocateNode, removeNode,
     serializeSave, validateSave, aggregateEffects, applyPassiveEffects

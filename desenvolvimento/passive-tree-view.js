@@ -232,6 +232,76 @@
       const v = mods[key];
       if (typeof v === 'number' && v) push(signed(v) + ' de ' + POOL_LABELS[key], kindOfValue(v));
     }
+    // Etapa 2 (Fases 1+2): linhas dos baldes novos — só aparecem em nós que
+    // os usam (nenhum nó atual usa; a Etapa 3 os popula).
+    if (typeof mods.maxEnergyShield === 'number' && mods.maxEnergyShield) push(signed(mods.maxEnergyShield) + ' de escudo de energia máximo', kindOfValue(mods.maxEnergyShield));
+    if (typeof mods.energyShieldRechargeRate === 'number' && mods.energyShieldRechargeRate) push(signedPct(mods.energyShieldRechargeRate) + ' de velocidade de recarga do escudo de energia', kindOfValue(mods.energyShieldRechargeRate));
+    if (typeof mods.block === 'number' && mods.block) push(signedPct(mods.block) + ' de chance de bloqueio', kindOfValue(mods.block));
+    if (typeof mods.movementSpeed === 'number' && mods.movementSpeed) push(signedPct(mods.movementSpeed) + ' de velocidade de movimento', kindOfValue(mods.movementSpeed));
+    const RES_LABELS = { fire: 'fogo', cold: 'frio', lightning: 'raio', chaos: 'caos' };
+    if (mods.resistances) {
+      for (const key of ['fire', 'cold', 'lightning', 'chaos']) {
+        const v = mods.resistances[key];
+        if (typeof v === 'number' && v) push(signedPct(v) + ' de resistência a ' + RES_LABELS[key], kindOfValue(v));
+      }
+      if (typeof mods.resistances.all === 'number' && mods.resistances.all) push(signedPct(mods.resistances.all) + ' de resistências elementais', kindOfValue(mods.resistances.all));
+    }
+    if (mods.maxResistances) {
+      for (const key of ['fire', 'cold', 'lightning', 'chaos']) {
+        const v = mods.maxResistances[key];
+        if (typeof v === 'number' && v) push(signedPct(v) + ' de resistência máxima a ' + RES_LABELS[key], kindOfValue(v));
+      }
+      if (typeof mods.maxResistances.all === 'number' && mods.maxResistances.all) push(signedPct(mods.maxResistances.all) + ' de resistências elementais máximas', kindOfValue(mods.maxResistances.all));
+    }
+    // Etapa 2 (Fase 3): precisão plana, penetração, impale, leech e ailments —
+    // mesmo destino dos baldes acima: só aparecem em nós que os usam.
+    if (typeof mods.accuracy === 'number' && mods.accuracy) push(signed(mods.accuracy) + ' de precisão', kindOfValue(mods.accuracy));
+    if (mods.penetration) {
+      for (const key of ['fire', 'cold', 'lightning', 'chaos']) {
+        const v = mods.penetration[key];
+        if (typeof v === 'number' && v) push('Penetra ' + fmtPct(v) + ' de resistência a ' + RES_LABELS[key], kindOfValue(v));
+      }
+      if (typeof mods.penetration.all === 'number' && mods.penetration.all) push('Penetra ' + fmtPct(mods.penetration.all) + ' de resistências elementais', kindOfValue(mods.penetration.all));
+    }
+    if (mods.impale) {
+      if (typeof mods.impale.chance === 'number' && mods.impale.chance) push(signedPct(mods.impale.chance) + ' de chance de empalar', kindOfValue(mods.impale.chance));
+      if (typeof mods.impale.effect === 'number' && mods.impale.effect) push(signedPct(mods.impale.effect) + ' de efeito de empalação aumentado', kindOfValue(mods.impale.effect));
+    }
+    if (mods.leech) {
+      const LEECH_LABELS = { life: 'vida', mana: 'mana', energyShield: 'escudo de energia' };
+      for (const pool of ['life', 'mana', 'energyShield']) {
+        const v = mods.leech[pool];
+        if (typeof v === 'number' && v) push(fmtPct(v) + ' do dano drenado como ' + LEECH_LABELS[pool], kindOfValue(v));
+      }
+      if (typeof mods.leech.rate === 'number' && mods.leech.rate) push(signedPct(mods.leech.rate) + ' de velocidade de drenagem aumentada', kindOfValue(mods.leech.rate));
+    }
+    if (mods.ailments) {
+      const AILMENT_LABELS = { burning: 'queimadura', poisoned: 'veneno', bleeding: 'sangramento', chilled: 'resfriamento', shocked: 'choque', weakened: 'enfraquecimento', all: 'estados alterados' };
+      const AILMENT_KIND_LABELS = { chance: 'chance de ', damage: 'dano de ', duration: 'duração de ', effect: 'efeito de ' };
+      for (const kind of ['chance', 'damage', 'duration', 'effect']) {
+        const bucket = mods.ailments[kind];
+        if (!bucket) continue;
+        for (const type of ['burning', 'poisoned', 'bleeding', 'chilled', 'shocked', 'weakened', 'all']) {
+          const v = bucket[type];
+          if (typeof v === 'number' && v) push(signedPct(v) + ' de ' + AILMENT_KIND_LABELS[kind] + AILMENT_LABELS[type] + (kind === 'chance' ? '' : kind === 'damage' ? ' aumentado' : kind === 'duration' ? ' aumentada' : ' aumentado'), kindOfValue(v));
+        }
+      }
+    }
+    if (mods.critical) {
+      if (typeof mods.critical.chance === 'number' && mods.critical.chance) push(signedPct(mods.critical.chance) + ' de chance de crítico aumentada', kindOfValue(mods.critical.chance));
+      if (typeof mods.critical.multiplier === 'number' && mods.critical.multiplier) push(signedPct(mods.critical.multiplier) + ' de multiplicador de crítico', kindOfValue(mods.critical.multiplier));
+    }
+    if (mods.regeneration) {
+      const REGEN_LABELS = { life: 'vida', mana: 'mana', energyShield: 'escudo de energia' };
+      for (const pool of ['life', 'mana', 'energyShield']) {
+        const flat = mods.regeneration.flat && mods.regeneration.flat[pool];
+        const pct = mods.regeneration.percent && mods.regeneration.percent[pool];
+        const rate = mods.regeneration.rate && mods.regeneration.rate[pool];
+        if (typeof flat === 'number' && flat) push('Regenera ' + fmtNum(flat) + ' de ' + REGEN_LABELS[pool] + ' por segundo', kindOfValue(flat));
+        if (typeof pct === 'number' && pct) push('Regenera ' + fmtPct(pct) + ' de ' + REGEN_LABELS[pool] + ' por segundo', kindOfValue(pct));
+        if (typeof rate === 'number' && rate) push(signedPct(rate) + ' de regeneração de ' + REGEN_LABELS[pool] + ' aumentada', kindOfValue(rate));
+      }
+    }
     if (mods.attributes) {
       for (const key of ['strength', 'dexterity', 'intelligence']) {
         const v = mods.attributes[key];
@@ -243,6 +313,8 @@
         const v = mods.increased[key];
         if (typeof v === 'number' && v) push(signedPct(v) + ' de ' + POOL_LABELS[key] + ' aumentada', kindOfValue(v));
       }
+      if (typeof mods.increased.maxEnergyShield === 'number' && mods.increased.maxEnergyShield) push(signedPct(mods.increased.maxEnergyShield) + ' de escudo de energia máximo aumentado', kindOfValue(mods.increased.maxEnergyShield));
+      if (typeof mods.increased.accuracy === 'number' && mods.increased.accuracy) push(signedPct(mods.increased.accuracy) + ' de precisão aumentada', kindOfValue(mods.increased.accuracy));
     }
     if (mods.reservationEfficiency) {
       for (const key of ['life', 'mana']) {
@@ -263,6 +335,71 @@
     if (mods.flags) {
       for (const key of Object.keys(FLAG_LINES)) {
         if (mods.flags[key] === true) push(FLAG_LINES[key], 'gain');
+      }
+    }
+    // Etapa 2 (Fase 4): velocidades, área, conversão/ganho e os buckets
+    // qualificados — mesmo destino dos baldes das Fases 1–3: só aparecem
+    // em nós que os usam (a Etapa 3 os popula).
+    if (typeof mods.attackSpeed === 'number' && mods.attackSpeed) push(signedPct(mods.attackSpeed) + ' de velocidade de ataque', kindOfValue(mods.attackSpeed));
+    if (typeof mods.castSpeed === 'number' && mods.castSpeed) push(signedPct(mods.castSpeed) + ' de velocidade de conjuração', kindOfValue(mods.castSpeed));
+    if (mods.area) {
+      if (typeof mods.area.ofEffect === 'number' && mods.area.ofEffect) push(signedPct(mods.area.ofEffect) + ' de área de efeito', kindOfValue(mods.area.ofEffect));
+      if (typeof mods.area.damage === 'number' && mods.area.damage) push(signedPct(mods.area.damage) + ' de dano em área aumentado', kindOfValue(mods.area.damage));
+    }
+    const EL_NAMES = { physical: 'físico', fire: 'fogo', cold: 'frio', lightning: 'raio', chaos: 'caos' };
+    for (const key of ['conversion', 'gainAsExtra']) {
+      if (!mods[key]) continue;
+      for (const from of Object.keys(EL_NAMES)) {
+        const dests = mods[key][from];
+        if (!dests) continue;
+        for (const to of Object.keys(EL_NAMES)) {
+          const v = dests[to];
+          if (typeof v === 'number' && v) push(key === 'conversion'
+            ? 'Converte ' + fmtPct(v) + ' do dano ' + EL_NAMES[from] + ' em dano de ' + EL_NAMES[to]
+            : 'Ganha ' + fmtPct(v) + ' do dano ' + EL_NAMES[from] + ' como dano de ' + EL_NAMES[to] + ' extra', kindOfValue(v));
+        }
+      }
+    }
+    if (mods.qualified) {
+      const QUALIFIER_LABELS = { attack: 'com ataques', spell: 'com magias', projectile: 'com projéteis', melee: 'corpo a corpo', area: 'em área', minion: 'de lacaios', totem: 'de totens', sword: 'com espadas', axe: 'com machados', mace: 'com maças', staff: 'com cajados', wand: 'com varinhas', bow: 'com arcos', dagger: 'com adagas', claw: 'com garras', sceptre: 'com cetros', unarmed: 'desarmado', oneHanded: 'com armas de uma mão', twoHanded: 'com armas de duas mãos', dualWielding: 'empunhando duas armas', shield: 'com escudo', twoHandedMelee: 'com armas corpo a corpo de duas mãos', oneHandedMelee: 'com armas corpo a corpo de uma mão', attackProjectile: 'com ataques de projétil' };
+      const AILMENT_LABELS_Q = { burning: 'queimadura', poisoned: 'veneno', bleeding: 'sangramento', chilled: 'resfriamento', shocked: 'choque', weakened: 'enfraquecimento', all: 'estados alterados' };
+      for (const qualifier of Object.keys(QUALIFIER_LABELS)) {
+        const bucket = mods.qualified[qualifier];
+        if (!bucket) continue;
+        const label = QUALIFIER_LABELS[qualifier];
+        if (bucket.damage) {
+          for (const type of DAMAGE_ORDER) {
+            const noun = type === 'physical' ? 'dano físico' : 'dano de ' + DAMAGE_NAMES[type];
+            const flat = bucket.damage.flat && bucket.damage.flat[type];
+            const inc = bucket.damage.increased && bucket.damage.increased[type];
+            const more = bucket.damage.more && bucket.damage.more[type];
+            if (typeof flat === 'number' && flat) push(signed(flat) + ' de ' + noun + ' ' + label, kindOfValue(flat));
+            if (typeof inc === 'number' && inc) push(signedPct(inc) + ' de ' + noun + ' ' + label + ' aumentado', kindOfValue(inc));
+            if (typeof more === 'number' && more) push(signedPct(more) + ' de ' + noun + ' ' + label + ' (more)', kindOfValue(more));
+          }
+        }
+        if (bucket.critical) {
+          if (typeof bucket.critical.chance === 'number' && bucket.critical.chance) push(signedPct(bucket.critical.chance) + ' de chance de crítico ' + label + ' aumentada', kindOfValue(bucket.critical.chance));
+          if (typeof bucket.critical.multiplier === 'number' && bucket.critical.multiplier) push(signedPct(bucket.critical.multiplier) + ' de multiplicador de crítico ' + label, kindOfValue(bucket.critical.multiplier));
+        }
+        if (typeof bucket.attackSpeed === 'number' && bucket.attackSpeed) push(signedPct(bucket.attackSpeed) + ' de velocidade de ataque ' + label, kindOfValue(bucket.attackSpeed));
+        if (typeof bucket.castSpeed === 'number' && bucket.castSpeed) push(signedPct(bucket.castSpeed) + ' de velocidade de conjuração ' + label, kindOfValue(bucket.castSpeed));
+        if (typeof bucket.block === 'number' && bucket.block) push(signedPct(bucket.block) + ' de chance de bloqueio ' + label, kindOfValue(bucket.block));
+        if (bucket.accuracy) {
+          if (typeof bucket.accuracy.flat === 'number' && bucket.accuracy.flat) push(signed(bucket.accuracy.flat) + ' de precisão ' + label, kindOfValue(bucket.accuracy.flat));
+          if (typeof bucket.accuracy.increased === 'number' && bucket.accuracy.increased) push(signedPct(bucket.accuracy.increased) + ' de precisão ' + label + ' aumentada', kindOfValue(bucket.accuracy.increased));
+        }
+        if (bucket.ailments) {
+          const AILMENT_KIND_LABELS_Q = { chance: 'chance de ', damage: 'dano de ', duration: 'duração de ', effect: 'efeito de ' };
+          for (const kind of ['chance', 'damage', 'duration', 'effect']) {
+            const inner = bucket.ailments[kind];
+            if (!inner) continue;
+            for (const type of ['burning', 'poisoned', 'bleeding', 'chilled', 'shocked', 'weakened', 'all']) {
+              const v = inner[type];
+              if (typeof v === 'number' && v) push(signedPct(v) + ' de ' + AILMENT_KIND_LABELS_Q[kind] + AILMENT_LABELS_Q[type] + ' ' + label + (kind === 'chance' ? '' : ' aumentado'), kindOfValue(v));
+            }
+          }
+        }
       }
     }
     return lines;

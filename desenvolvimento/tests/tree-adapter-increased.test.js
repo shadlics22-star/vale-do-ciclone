@@ -7,6 +7,20 @@
 // variants (zero occurrences in the 3.29.1 export, deliberately unmapped),
 // "% increased Life" without "maximum", attribute percentages, combined
 // "Armour and Evasion" lines and decimal leech lines.
+// Etapa 2 Fase 1 (2026-12-28) supersedes two of those exclusions BY SPEC:
+// combined "Armour and Evasion Rating" lines and generic "Elemental Damage"
+// are now mapped (families 34/40 of the mechanics audit), so they left the
+// near-miss fixture below and the coverage numbers moved 785 -> 1290.
+// Etapa 2 Fase 3 (2026-12-28) supersedes the leech exclusion the same way:
+// decimal leech lines are mapped now (family 15 of the audit), so the
+// "0.4% of Attack Damage Leeched as Life" line left the fixture too and
+// the coverage numbers moved 1290 -> 1511.
+// Etapa 2 Fase 4 (2026-12-28) supersedes the qualified-line exclusion the
+// same way: damage/critical/speed/block/accuracy scoped by source, weapon
+// or hand context are mapped now into the qualified buckets (families 2,
+// 3, 4, 20 and 38 of the audit, plus the Fase 1–3 qualified variants), so
+// the generic attack-damage lines left the fixture too and the coverage
+// numbers moved 1511 -> 2212.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const adapter = require('../tools/tree-adapter.js');
@@ -67,11 +81,14 @@ test('near-miss lines stay unsupported (fail-closed)', () => {
     '+20% to Strength',                                // percent attribute gain: not a flat line
     '5% reduced maximum Life',                         // "reduced": zero occurrences in the export, unmapped
     '12% reduced Armour',
-    '10% increased Armour and Evasion Rating',         // combined line: not a single-stat pattern
-    '0.4% of Attack Damage Leeched as Life',           // decimal percent / leech: out of scope
-    '10% increased Elemental Damage',                  // not one of the five damage types
-    '10% increased Attack Damage',                     // generic attack damage: no matching type
-    '10% increased Fire Damage with Attack Skills'     // qualified line: not the exact pattern
+    // ('10% increased Armour and Evasion Rating' and '10% increased
+    // Elemental Damage' left this fixture in Etapa 2 Fase 1: both forms are
+    // mapped now — see the header note. '0.4% of Attack Damage Leeched as
+    // Life' left it in Etapa 2 Fase 3: decimal leech is mapped now.
+    // '10% increased Attack Damage' and '10% increased Fire Damage with
+    // Attack Skills' left it in Etapa 2 Fase 4: qualified source damage is
+    // mapped now, into the qualified.attack bucket.)
+    '10% increased Totem Damage'                       // entity damage: Fase 5, not mapped
   ];
   const { report } = adapter.analyzeDataset(datasetWith(lines));
   assert.equal(report.mappedStatLines, 0);
@@ -107,12 +124,12 @@ test('adapted percent and damage modifiers flow through the passive engine', () 
   assert.equal(applied.damage.fire, 13);         // 10 x 1.3
 });
 
-test('real local export coverage after Etapa A: 785 mapped lines', () => {
+test('real local export coverage after Etapa 2 Fase 4: 2212 mapped lines', () => {
   const { report } = adapter.adaptFile(adapter.DEFAULT_INPUT);
   assert.equal(report.statLines, 4966);
-  assert.equal(report.mappedStatLines, 785);        // was 303 before Etapa A
-  assert.equal(report.unsupportedStatLines, 4181);  // was 4663
-  assert.equal(report.unsupportedUniqueStats, 2498);// was 2583 distinct texts
-  assert.equal(report.mappedNodeCount, 709);        // was 294
+  assert.equal(report.mappedStatLines, 2212);       // was 1511 after Etapa 2 Fase 3 (Fase 4: +701)
+  assert.equal(report.unsupportedStatLines, 2754);  // was 3455
+  assert.equal(report.unsupportedUniqueStats, 1976);// was 2259 distinct texts
+  assert.equal(report.mappedNodeCount, 1590);       // was 1156
   assert.equal(report.playable, false);
 });
