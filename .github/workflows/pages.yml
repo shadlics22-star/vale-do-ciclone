@@ -24,7 +24,7 @@ jobs:
           set -euo pipefail
           mkdir -p site/vendor
           cat packed/game.*.b64 | base64 --decode | gzip -d > site/index.html
-          echo 'af92c20e6ca86dbe4cbb224c97ae8bca57d9d121d70780f96688e9c897e53402  site/index.html' | sha256sum -c -
+          echo '03e5ff92a0047c1eb9f14a136b972533c5ba549b5257ffe8739f4c23d4430d1a  site/index.html' | sha256sum -c -
           curl --fail --location --retry 3 https://cdn.jsdelivr.net/npm/phaser@3.90.0/dist/phaser.min.js -o site/vendor/phaser.min.js
           echo 'e92ddef111ba42e92d316979c732311757093688ea1810591cb7aa2858eba7a7  site/vendor/phaser.min.js' | sha256sum -c -
           cp PHASER-LICENSE.txt site/vendor/PHASER-LICENSE.txt
