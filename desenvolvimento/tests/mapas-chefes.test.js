@@ -34,7 +34,7 @@ function browser(seed = null, options = {}) {
   class Scene { constructor(){} }
   const Phaser={Scene,CANVAS:'CANVAS',Scale:{NONE:'NONE'},Game:class{constructor(){}}};
   const document={querySelector:get,querySelectorAll:()=>[],createElement:()=>new Element('created'),getElementById:get};
-  const window={ValeCombatSystems:options.noCombat?null:combat,ValeSummonSystems:options.noSummons?null:summons,ValeAuraSystems:options.noAuras?null:auras,ValePassiveSystems:passives,addEventListener(){}};
+  const window={SAVE_ENABLED:!!options.saves,ValeCombatSystems:options.noCombat?null:combat,ValeSummonSystems:options.noSummons?null:summons,ValeAuraSystems:options.noAuras?null:auras,ValePassiveSystems:passives,addEventListener(){}};
   const ctx={window,document,localStorage,Phaser,Math:gameMath,Map,Set,Array,Object,Number,String,JSON,Date,console,
     setTimeout,clearTimeout,navigator:{clipboard:{writeText:async()=>{}}}};
   vm.runInNewContext(inline,ctx,{filename:'index.html:inline'});
@@ -45,7 +45,7 @@ function browser(seed = null, options = {}) {
 // dying monster on the player, then lets a placed trap score that kill so the
 // real world kill pipeline spawns the boss of the seeded map.
 function spawnBoss(mapId, unlocked) {
-  const game = browser();
+  const game = browser(null,{saves:true});
   game.get('#saveExport').click();
   const save = JSON.parse(game.get('#saveJson').value);
   save.world.mapId = mapId;

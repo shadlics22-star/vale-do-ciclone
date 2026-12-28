@@ -45,7 +45,7 @@ function browser(seed = null, options = {}) {
   class Scene { constructor(){} }
   const Phaser={Scene,CANVAS:'CANVAS',Scale:{NONE:'NONE'},Game:class{constructor(){}}};
   const document={querySelector:get,querySelectorAll:()=>[],createElement:()=>new Element('created'),getElementById:get};
-  const window={ValeCombatSystems:combat,ValeSummonSystems:summons,ValeAuraSystems:auras,ValePassiveSystems:passives,ValeEquipmentBases:bases,addEventListener(){}};
+  const window={SAVE_ENABLED:!!options.saves,ValeCombatSystems:combat,ValeSummonSystems:summons,ValeAuraSystems:auras,ValePassiveSystems:passives,ValeEquipmentBases:bases,addEventListener(){}};
   if(!options.noClasses) window.ValeCharacterClasses=classes;
   const ctx={window,document,localStorage,Phaser,Math:gameMath,Map,Set,Array,Object,Number,String,JSON,Date,console,
     setTimeout,clearTimeout,navigator:{clipboard:{writeText:async()=>{}}}};
@@ -64,7 +64,7 @@ test('character-classes.js is loaded by the page before the game script', () => 
 });
 
 test('legacy save without classId behaves exactly as today and never gains the key', () => {
-  const game = browser();
+  const game = browser(null,{saves:true});
   const s = exportSave(game);
   assert.ok(!('classId' in s), 'fresh export has no classId');
   assert.equal(game.window.valeCharacterAPI.getCharacterClassId(), null);
@@ -76,13 +76,13 @@ test('legacy save without classId behaves exactly as today and never gains the k
   game.flushTimers();
   const stored = JSON.parse(game.store.get('valeCicloneSave'));
   assert.ok(!('classId' in stored), 'autosaved legacy save has no classId');
-  const reloaded = browser({ valeCicloneSave: JSON.stringify(stored) });
+  const reloaded = browser({ valeCicloneSave: JSON.stringify(stored) },{saves:true});
   assert.ok(reloaded.get('#defenseSummary').textContent.startsWith(LEGACY_DEFENSE));
   assert.equal(reloaded.window.valeCharacterAPI.getCharacterClassId(), null);
 });
 
 test('save with classId barbaro feeds the class base attributes into the game', () => {
-  const game = browser();
+  const game = browser(null,{saves:true});
   const s = exportSave(game);
   s.classId = 'barbaro';
   importSave(game, s);
@@ -101,13 +101,13 @@ test('save with classId barbaro feeds the class base attributes into the game', 
 });
 
 test('classId survives the export/import round-trip and a full reload', () => {
-  const game = browser();
+  const game = browser(null,{saves:true});
   const s = exportSave(game);
   s.classId = 'feiticeira';
   importSave(game, s);
   const rt = exportSave(game);
   assert.equal(rt.classId, 'feiticeira');
-  const reloaded = browser({ valeCicloneSave: JSON.stringify(rt) });
+  const reloaded = browser({ valeCicloneSave: JSON.stringify(rt) },{saves:true});
   assert.equal(reloaded.window.valeCharacterAPI.getCharacterClassId(), 'feiticeira');
   // Feiticeira 6/8/16: manaMax 30 + 2*16 = 62; the saved current mana (50)
   // is preserved as-is — only the maximum comes from the class.
@@ -116,7 +116,7 @@ test('classId survives the export/import round-trip and a full reload', () => {
 });
 
 test('newGameWithClass creates a fresh level-1 state with the chosen class and persists it', () => {
-  const game = browser();
+  const game = browser(null,{saves:true});
   // Dirty the state first so the reset is observable.
   game.get('#arcaneButton').click();
   assert.equal(game.window.valeCharacterAPI.newGameWithClass('barbaro'), 'barbaro');
@@ -134,7 +134,7 @@ test('newGameWithClass creates a fresh level-1 state with the chosen class and p
 });
 
 test('newGameWithClass rejects an unknown class with the stable error and changes nothing', () => {
-  const game = browser();
+  const game = browser(null,{saves:true});
   game.window.valeCharacterAPI.newGameWithClass('andarilho');
   const before = exportSave(game);
   assert.throws(() => game.window.valeCharacterAPI.newGameWithClass('mago'),
@@ -144,7 +144,7 @@ test('newGameWithClass rejects an unknown class with the stable error and change
 });
 
 test('unknown classId in an imported save is refused and current progress is kept', () => {
-  const game = browser();
+  const game = browser(null,{saves:true});
   const s = exportSave(game);
   s.classId = 'mago';
   importSave(game, s);
@@ -154,7 +154,7 @@ test('unknown classId in an imported save is refused and current progress is kep
 });
 
 test('classId with a malformed type is refused by save validation', () => {
-  const game = browser();
+  const game = browser(null,{saves:true});
   const s = exportSave(game);
   s.classId = 42;
   importSave(game, s);
@@ -162,10 +162,10 @@ test('classId with a malformed type is refused by save validation', () => {
 });
 
 test('without the classes module, a classId save loads safely as a legacy character', () => {
-  const donor = browser();
+  const donor = browser(null,{saves:true});
   const s = exportSave(donor);
   s.classId = 'barbaro';
-  const game = browser({ valeCicloneSave: JSON.stringify(s) }, { noClasses: true });
+  const game = browser({ valeCicloneSave: JSON.stringify(s) },{saves:true, noClasses: true });
   assert.equal(game.window.valeCharacterAPI.getCharacterClassId(), null);
   assert.ok(game.get('#defenseSummary').textContent.startsWith(LEGACY_DEFENSE),
     'attributes fall back to 10/10/10; the save is not broken');
