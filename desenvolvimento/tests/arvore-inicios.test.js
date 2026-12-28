@@ -53,7 +53,11 @@ function browser(seed = null, options = {}) {
 
 const exportSave = game => { game.get('#saveExport').click(); return JSON.parse(game.get('#saveJson').value); };
 const importSave = (game, save) => { game.get('#saveJson').value = JSON.stringify(save); game.get('#saveImport').click(); };
-const passiveButton = (game, nodeId) => game.get('#passiveTree').children.find(b => b.dataset.passiveNode === nodeId);
+// [interface/arvore-passiva] The button grid is gone: allocation in the UI
+// now goes through the tree screen's hook (valeTreeUI.toggleNode), which is
+// exactly the handler the screen's Alocar/Remover buttons call. The helper
+// keeps the old call shape so the scenarios below read unchanged.
+const passiveButton = (game, nodeId) => ({ click: () => game.window.valeTreeUI.toggleNode(nodeId) });
 
 test('legacy game offers the demo tree anchored on origin, with no class in the passive state', () => {
   const game = browser();
@@ -98,11 +102,11 @@ test('allocation in the grid walks from the class start and refuses foreign bran
   assert.deepEqual(state.allocatedIds, ['start-barbaro', 'vigor']);
   assert.equal(state.unspentPoints, 1);
   passiveButton(game, 'arcane-reserve').click();
-  assert.equal(game.get('#passiveStatus').textContent, 'Node must connect to the allocated network',
+  assert.equal(game.get('#passiveStatus').textContent, 'O nó precisa estar conectado à rede alocada',
     'a node reachable only from the Feiticeira start is refused for a Bárbaro');
   assert.deepEqual(game.window.valePassiveAPI.getPassiveState().allocatedIds, ['start-barbaro', 'vigor']);
   passiveButton(game, 'start-barbaro').click();
-  assert.equal(game.get('#passiveStatus').textContent, 'The class start node cannot be removed');
+  assert.equal(game.get('#passiveStatus').textContent, 'O nó inicial da classe não pode ser removido');
   const out = exportSave(game);
   assert.deepEqual(out.passiveTree.allocatedIds, ['start-barbaro', 'vigor']);
   assert.equal(out.progression.points, 1, 'game points stay in sync with the passive state');
