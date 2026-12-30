@@ -20,20 +20,29 @@ test('classifyNode follows the Etapa B convention and reproduces the DEVLOG coun
     const kind = view.classifyNode(tree, node);
     counts[kind] = (counts[kind] || 0) + 1;
   }
-  assert.deepEqual(counts, { hub: 1, start: 7, sector: 5, travel: 108, keystone: 4, notable: 55, small: 1098 });
+  // Etapa 3 Parte A supersession: the dataset's kinds ride the same id
+  // conventions (viagem- travel, marco- keystones, -maior- notables);
+  // mastery and jewel positions classify as small in this view (the new
+  // screen is Parte B). Sector nodes now live only in the demo tree.
+  // Etapa 3 Parte E supersession: +360 authored cluster passives (294
+  // smalls + 66 notables in rings off the external jewel sockets) ride
+  // the same classification; mastery and jewel positions still classify
+  // as small in this view.
+  assert.deepEqual(counts, { hub: 1, start: 7, travel: 196, keystone: 49, notable: 549, small: 1946 });
   assert.equal(view.classifyNode(tree, byId.get('hub')), 'hub');
   assert.equal(view.classifyNode(tree, byId.get('start-errante')), 'start');
-  assert.equal(view.classifyNode(tree, byId.get('vigor')), 'sector');
-  assert.equal(view.classifyNode(tree, byId.get('viagem-passo-da-vigia')), 'travel');
+  assert.equal(view.classifyNode(tree, byId.get('viagem-passo-1')), 'travel');
   assert.equal(view.classifyNode(tree, byId.get('marco-coracao-da-cratera')), 'keystone');
-  assert.equal(view.classifyNode(tree, byId.get('pulso-da-montanha')), 'notable');
-  assert.equal(view.classifyNode(tree, byId.get('brasa-maior-0')), 'notable');
-  assert.equal(view.classifyNode(tree, byId.get('sangue-da-serra')), 'small');
+  assert.equal(view.classifyNode(tree, byId.get('passo-maior-1')), 'notable');
+  assert.equal(view.classifyNode(tree, byId.get('penumbra-ardente-1')), 'small');
+  const demo = passive.createDemoTree();
+  const demoById = new Map(demo.nodes.map(n => [n.id, n]));
+  assert.equal(view.classifyNode(demo, demoById.get('vigor')), 'sector');
 });
 
-test('layoutPositions covers all 1,278 nodes with finite coordinates, hub at the origin', () => {
+test('layoutPositions covers all 2,748 nodes with finite coordinates, hub at the origin', () => {
   const layout = view.layoutPositions(tree);
-  assert.equal(Object.keys(layout).length, 1278);
+  assert.equal(Object.keys(layout).length, 2748);
   for (const node of tree.nodes) {
     const p = layout[node.id];
     assert.ok(p, 'position for ' + node.id);
@@ -107,7 +116,11 @@ test('formatModifiers renders the Coração da Cratera trade-off as gain + loss'
 });
 
 test('formatModifiers covers flats, attributes, increased, reservation, minions and flags', () => {
-  assert.deepEqual(view.formatModifiers(byId.get('vigor').modifiers), [
+  // Etapa 3 Parte A supersession: the sector examples (vigor, steady-guard,
+  // arcane-reserve) are read from the DEMO tree, where those nodes keep
+  // exactly the same modifiers — the expected lines do not change.
+  const demoById = new Map(passive.createDemoTree().nodes.map(n => [n.id, n]));
+  assert.deepEqual(view.formatModifiers(demoById.get('vigor').modifiers), [
     { text: '+12 de vida máxima', kind: 'gain' },
     { text: '+2 de Força', kind: 'gain' }
   ]);
@@ -119,12 +132,16 @@ test('formatModifiers covers flats, attributes, increased, reservation, minions 
     { text: '+20 de mana reservada', kind: 'loss' },
     { text: '+1 limite de lacaios', kind: 'gain' }
   ]);
-  assert.deepEqual(view.formatModifiers(byId.get('steady-guard').modifiers), [
+  assert.deepEqual(view.formatModifiers(demoById.get('steady-guard').modifiers), [
     { text: '+8 de armadura', kind: 'gain' },
     { text: 'Você não pode ser atordoado', kind: 'gain' }
   ]);
-  assert.deepEqual(view.formatModifiers(byId.get('arcane-reserve').modifiers), [
+  assert.deepEqual(view.formatModifiers(demoById.get('arcane-reserve').modifiers), [
     { text: '+8 de mana máxima', kind: 'gain' },
+    { text: '+3% de eficiência de reserva de mana', kind: 'gain' }
+  ]);
+  // A dataset node exercises the same reservation line on the new tree.
+  assert.deepEqual(view.formatModifiers(byId.get('circulo-ardente-1').modifiers), [
     { text: '+3% de eficiência de reserva de mana', kind: 'gain' }
   ]);
   assert.deepEqual(view.formatModifiers(byId.get('marco-danca-da-lamina').modifiers), [
