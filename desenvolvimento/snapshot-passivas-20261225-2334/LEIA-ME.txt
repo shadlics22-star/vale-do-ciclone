@@ -1,0 +1,4 @@
+Snapshot do Vale do Ciclone 25/12/2026 23:34.
+Backup de 32 arquivos de código, testes e documentação; não inclui export oficial nem saves. Não altera a branch principal.
+Partes: 33, concatenar na ordem numérica, decodificar base64 e descompactar tar.gz.
+SHA-256 do tar.gz: 396076222707d32ef0ec74b1304187043e3714b7ef7acccbaf30a7557631da98
