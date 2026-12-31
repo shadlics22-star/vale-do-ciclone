@@ -1,0 +1,1 @@
+Arena experimental e builder INCOMPLETO do jogo completo. Nunca usar builder sem testes. Depende do snapshot-integracao-20261226-0111 e dados originais. Sem saves. 8 arquivos, 7 partes, concatenar em ordem, base64 decode, tar.gz. SHA256 2a1d655dc3627cb5e5ce2f4c92fada2d8070c3dcba722a9687ac1df4152f00d4

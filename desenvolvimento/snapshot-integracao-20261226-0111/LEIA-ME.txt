@@ -1,0 +1,1 @@
+Snapshot experimental 26/12/2026. Contem 5 arquivos novos, depende de snapshot-passivas-20261225-2334 e export oficial local. Sem saves. Concatenar 3 partes em ordem, decodificar base64 e descompactar tar.gz. SHA-256: 5f3429881d23d9dc79fd972c244a4610587cb13661086a45a619e347ec3c5aa7
